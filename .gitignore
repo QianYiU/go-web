@@ -1,0 +1,10 @@
+.DS_Store
+/deploy/.env
+/deploy/.env.*
+!/deploy/.env.example
+/server/.env
+/server/.env.*
+!/server/.env.example
+/server/bin/
+/server/api
+/server/logs/

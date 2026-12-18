@@ -1,0 +1,288 @@
+{
+	"sys": {
+		"api": {
+			"apiRequestFailed": "The interface request failed, please try again later!",
+			"apiTimeoutMessage": "The interface request timed out, please refresh the page and try again!",
+			"errMsg401": "The user does not have permission (token, user name, password error)!",
+			"errMsg403": "The user is authorized, but access is forbidden!",
+			"errMsg404": "Network request error, the resource was not found!",
+			"errMsg405": "Network request error, request method not allowed!",
+			"errMsg408": "Network request timed out!",
+			"errMsg500": "Server error, please contact the administrator!",
+			"errMsg501": "The network is not implemented!",
+			"errMsg502": "Network Error!",
+			"errMsg503": "The service is unavailable, the server is temporarily overloaded or maintained!",
+			"errMsg504": "Network timeout!",
+			"errMsg505": "The http version does not support the request!",
+			"errorMessage": "The operation failed, the system is abnormal!",
+			"errorTip": "Error Tip",
+			"networkException": "network anomaly",
+			"networkExceptionMsg": "Please check if your network connection is normal! The network is abnormal",
+			"operationFailed": "Operation failed",
+			"operationSuccess": "Operation Success",
+			"successTip": "Success Tip",
+			"timeoutMessage": "Login timed out, please log in again!"
+		},
+		"docs": "Document",
+		"login": {
+			"accountPlaceholder": "Please input username",
+			"backSignIn": "Back sign in",
+			"confirmPassword": "Confirm Password",
+			"confirmPasswordPlaceholder": "Please input confirm password",
+			"diffPwd": "The two passwords are inconsistent",
+			"email": "Email",
+			"emaildPlaceholder": "Please input email",
+			"forgetFormTitle": "Reset password",
+			"forgetPassword": "Forget Password?",
+			"loginButton": "Sign in",
+			"loginSuccessDesc": "Welcome back",
+			"loginSuccessTitle": "Login successful",
+			"logout": "Logout",
+			"mobile": "Mobile",
+			"mobilePlaceholder": "Please input mobile",
+			"mobileSignInFormTitle": "Mobile sign in",
+			"otherSignIn": "Or continue with",
+			"password": "Password",
+			"passwordPlaceholder": "Please input password",
+			"policy": "I agree to the xxx Privacy Policy",
+			"policyPlaceholder": "Register after checking",
+			"privacyPolicy": " Privacy policy ",
+			"qrSignInFormTitle": "Qr code sign in",
+			"registerAndAgree": "By signing up, I agree to",
+			"registerButton": "Sign up",
+			"rememberMe": "Remember me",
+			"scanSign": "scanning the code to complete the login",
+			"sendSmsButton": "Send SMS code",
+			"sendSmsText": "Reacquire in {{second}}s",
+			"signInDesc": "Enter your personal details and get started!",
+			"signInFormTitle": "Login to your account",
+			"signInPrimaryTitle": "Hi, Welcome Back",
+			"signInSecondTitle": "Backstage management system",
+			"signInTitle": "",
+			"signUpFormTitle": "Sign up",
+			"smsCode": "SMS code",
+			"smsPlaceholder": "Please input sms code",
+			"termsOfService": " Terms of service ",
+			"userName": "Username",
+			"signInFormDescription": "Enter your username to login to your account",
+			"noAccount": "Don't have an account?",
+			"passwordPolicy": {
+				"requirements": "Use {{min}} to {{max}} characters, including at least one letter and one digit. Avoid common or compromised passwords.",
+				"invalid": "The new password does not meet the requirements."
+			},
+			"passwordReset": {
+				"emailPrompt": "Enter the email address associated with your account.",
+				"delivery": "If {{email}} is eligible for a password reset, a verification code will arrive by email. The code is valid for 10 minutes.",
+				"emailInvalid": "Enter a valid email address.",
+				"sendCode": "Send verification code",
+				"changeEmail": "Change email",
+				"resendCode": "Resend code",
+				"resendCountdown": "Resend in {{seconds}}s",
+				"code": "Email verification code",
+				"codeInvalid": "Enter the 6-digit code from the email.",
+				"newPassword": "New password",
+				"invalidOrExpiredCode": "The code is invalid or expired. Check it or request a new one.",
+				"tryLater": "Too many attempts. Try again later.",
+				"sendFailed": "Could not send a verification code. Try again later.",
+				"resetFailed": "Could not reset your password. Try again later.",
+				"success": "Password reset. Sign in with your new password."
+			}
+		},
+		"nav": {
+			"dashboard": "Dashboard",
+			"pages": "Pages",
+			"others": "Others",
+			"ui": "UI",
+			"custom_ui_components": "Custom UI Components",
+			"analysis": "Analysis",
+			"animate": "Animate",
+			"blank": "Blank",
+			"blog": "Blog",
+			"calendar": "Calendar",
+			"chart": "Chart",
+			"clipboard": "Clipboard",
+			"components": "Components",
+			"disabled": "Item Disabled",
+			"editor": "Editor",
+			"error": {
+				"403": "403",
+				"404": "404",
+				"500": "500",
+				"index": "Error Page"
+			},
+			"external_link": "External Link",
+			"link": "Item External",
+			"functions": "Functions",
+			"i18n": "Multi Language",
+			"icon": "Icon",
+			"iframe": "Iframe",
+			"kanban": "Kanban",
+			"label": "Item Label",
+			"permission": "Permission",
+			"permission.page_test": "Page Permission Test",
+			"management": "Management",
+			"monitor": "System Monitor",
+			"scheduled_task": "Scheduled Tasks",
+			"markdown": "Markdown",
+			"menulevel": {
+				"1a": "Menu Level 1a",
+				"1b": {
+					"2a": "Menu Level 2a",
+					"2b": {
+						"3a": "Menu Level 3a",
+						"3b": "Menu Level 3b",
+						"index": "Menu Level 2b"
+					},
+					"index": "Menu Level 1b"
+				},
+				"index": "Menu Level"
+			},
+			"scroll": "Scroll",
+			"system": {
+				"index": "System",
+				"organization": "Organization",
+				"permission": "Permission",
+				"role": "Role",
+				"user": "User",
+				"user_detail": "User Detail"
+			},
+			"toast": "Toast",
+			"token_expired": "Token Expired",
+			"upload": "Upload",
+			"user": {
+				"account": "Account",
+				"index": "User",
+				"profile": "Profile"
+			},
+			"workbench": "Workbench"
+		},
+		"settings": {
+			"accordion": "Accordion Menu",
+			"breadcrumb": "BreadCrumb",
+			"darkSidebar": "Dark Sidebar",
+			"exitFullscreen": "Exit FullScreen",
+			"family": "Family",
+			"font": "Font",
+			"fullscreen": "FullScreen",
+			"layout": "Layout",
+			"mode": "Mode",
+			"multiTab": "Multi Tab",
+			"page": "Page",
+			"presetThemes": "Presets",
+			"size": "Size",
+			"stretch": "Stretch",
+			"stretchTip": "Only available when the screen width is greater than 1280px (xl)",
+			"title": "Settings"
+		},
+		"tab": {
+			"close": "Close",
+			"closeAll": "Close All",
+			"closeLeft": "Close Left",
+			"closeOthers": "Close Others",
+			"closeRight": "Close Right",
+			"fullscreen": "FullScreen",
+			"refresh": "Refresh"
+		}
+	},
+	"scheduledTask": {
+		"title": "Scheduled tasks",
+		"subtitle": "Control recurring system work and inspect every execution from one place.",
+		"tabs": {
+			"tasks": "Tasks",
+			"runs": "Execution history"
+		},
+		"fields": {
+			"name": "Task name",
+			"handler": "Handler",
+			"parameters": "Parameters",
+			"cron": "Cron expression",
+			"timezone": "Timezone",
+			"status": "Status",
+			"description": "Description",
+			"schedule": "Schedule",
+			"lastResult": "Last result",
+			"nextRun": "Next run",
+			"actions": "Actions",
+			"task": "Task",
+			"trigger": "Trigger",
+			"startedAt": "Started",
+			"scheduledAt": "Scheduled",
+			"duration": "Duration",
+			"output": "Output",
+			"error": "Error",
+			"syncStatus": "Schedule status",
+			"timeoutSeconds": "Execution timeout (seconds)"
+		},
+		"status": {
+			"enabled": "Enabled",
+			"disabled": "Disabled"
+		},
+		"runStatus": {
+			"QUEUED": "Queued",
+			"RUNNING": "Running",
+			"SUCCESS": "Success",
+			"FAILED": "Failed",
+			"SKIPPED": "Skipped"
+		},
+		"trigger": {
+			"SCHEDULED": "Scheduled",
+			"MANUAL": "Manual",
+			"RECOVERY": "Recovery"
+		},
+		"form": {
+			"createTitle": "Create scheduled task",
+			"editTitle": "Edit scheduled task",
+			"description": "Choose a registered handler and define when it runs. Task parameters must not contain secrets.",
+			"invalidJson": "Enter a valid JSON object",
+			"required": "This field is required",
+			"useExample": "Use parameter example",
+			"preview": "Preview schedule",
+			"nextFive": "Next five runs"
+		},
+		"actions": {
+			"create": "Create task",
+			"save": "Save task",
+			"cancel": "Cancel",
+			"runNow": "Run now",
+			"edit": "Edit",
+			"logs": "View history",
+			"delete": "Delete",
+			"clean": "Clear finished"
+		},
+		"messages": {
+			"created": "Task created",
+			"updated": "Task updated",
+			"statusChanged": "Task status updated",
+			"queued": "Task queued",
+			"deleted": "Task deleted",
+			"runDeleted": "Execution record deleted",
+			"runsCleaned": "Cleared {{count}} execution records in this pass. Run cleanup again for any remaining records."
+		},
+		"confirm": {
+			"deleteTask": "Delete this task? Existing execution history will be kept.",
+			"deleteRun": "Delete this execution record?",
+			"cleanRuns": "Clear finished scheduled execution records in batches for up to about 20 seconds? Run cleanup again for any remaining records. Manual executions are retained so retries return the original result."
+		},
+		"filters": {
+			"searchTasks": "Search task name",
+			"searchRuns": "Search execution history",
+			"status": "All statuses",
+			"task": "All tasks",
+			"trigger": "All triggers"
+		},
+		"pagination": {
+			"total": "{{total}} records"
+		},
+		"runDetail": {
+			"title": "Execution details"
+		},
+		"syncStatus": {
+			"PENDING": "Pending",
+			"SYNCED": "Applied",
+			"FAILED": "Failed"
+		}
+	},
+	"api": {
+		"conflictMessage": "Conflict. Refresh the data, review your changes, and retry."
+	}
+}

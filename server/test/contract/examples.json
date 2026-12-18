@@ -1,0 +1,27 @@
+[
+  {
+    "name": "Go database probe",
+    "method": "GET",
+    "path": "/api/ready",
+    "status": 200,
+    "json": {"status": 0, "message": "", "data": {"status": "ready"}}
+  },
+  {
+    "name": "Retired sign-in alias",
+    "method": "POST",
+    "path": "/api/auth/signin?unused=1",
+    "headers": {"Content-Type": "application/json", "X-Trace-Id": "contract-404"},
+    "body": "{}",
+    "status": 404,
+    "json": {"success": false, "status": -1, "message": "not found", "traceId": "contract-404", "path": "/api/auth/signin"},
+    "dynamic": ["timestamp"]
+  },
+  {
+    "name": "Generated trace matches response header",
+    "method": "GET",
+    "path": "/api/missing",
+    "status": 404,
+    "json": {"success": false, "status": -1, "message": "not found", "path": "/api/missing"},
+    "dynamic": ["timestamp", "traceId"]
+  }
+]

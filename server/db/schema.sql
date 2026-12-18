@@ -1,0 +1,2 @@
+-- Schema is defined solely in db/migrations/00001_baseline.sql.
+-- sqlc reads that migration directory directly.

@@ -1,0 +1,131 @@
+name: go-web
+
+x-go-build: &go-build
+  context: ../server
+  dockerfile: ../deploy/Dockerfile
+
+x-database: &database
+  PGHOST: postgres
+  PGPORT: "5432"
+  PGDATABASE: ${POSTGRES_DB:-app}
+  PGUSER: ${POSTGRES_USER:-app}
+  PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+  PGSSLMODE: disable
+
+x-go-tool: &go-tool
+  profiles: ["tools"]
+  build: *go-build
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  api:
+    build: *go-build
+    stop_grace_period: 90s
+    environment:
+      <<: *database
+      APP_ENV: "${APP_ENV:-development}"
+      PASSWORD_HASH_WRITE_MODE: "${PASSWORD_HASH_WRITE_MODE:-legacy}"
+      JWT_SECRET: "${JWT_SECRET:-}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:-}"
+      JWT_EXPIRES_IN: "${JWT_EXPIRES_IN:-15m}"
+      JWT_REFRESH_EXPIRES_IN: "${JWT_REFRESH_EXPIRES_IN:-7d}"
+      REFRESH_TOKEN_EXPIRATION_MODE: "${REFRESH_TOKEN_EXPIRATION_MODE:-sliding}"
+      LOGIN_SINGLE_SIGN_ON: "${LOGIN_SINGLE_SIGN_ON:-false}"
+      HTTP_ADDR: :3100
+      REDIS_ADDR: redis:6379
+      REDIS_DB: "${REDIS_DB:-0}"
+      ASYNQ_REDIS_DB: "${ASYNQ_REDIS_DB:-1}"
+      REDIS_PREFIX: "${REDIS_PREFIX:-go-web:compose}"
+      SMTP_ENABLED: "${SMTP_ENABLED:-false}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_SECURE: "${SMTP_SECURE:-false}"
+      SMTP_REQUIRE_TLS: "${SMTP_REQUIRE_TLS:-true}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_FROM_EMAIL: "${SMTP_FROM_EMAIL:-}"
+      SMTP_FROM_NAME: "${SMTP_FROM_NAME:-YIU}"
+      SMTP_REPLY_TO: "${SMTP_REPLY_TO:-}"
+      SMTP_POOL: "${SMTP_POOL:-true}"
+      SMTP_MAX_CONNECTIONS: "${SMTP_MAX_CONNECTIONS:-5}"
+      SMTP_MAX_MESSAGES: "${SMTP_MAX_MESSAGES:-100}"
+      SMTP_CONNECTION_TIMEOUT_MS: "${SMTP_CONNECTION_TIMEOUT_MS:-10000}"
+      SMTP_GREETING_TIMEOUT_MS: "${SMTP_GREETING_TIMEOUT_MS:-10000}"
+      SMTP_SOCKET_TIMEOUT_MS: "${SMTP_SOCKET_TIMEOUT_MS:-20000}"
+      SMTP_VERIFY_ON_STARTUP: "${SMTP_VERIFY_ON_STARTUP:-false}"
+      CORS_ORIGINS: "${CORS_ORIGINS-*}"
+      TRUST_PROXY_CIDRS: "${TRUST_PROXY_CIDRS:-}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+    ports:
+      - "127.0.0.1:3000:3100"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/api/health/readiness"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  migrate:
+    <<: *go-tool
+    entrypoint: ["/usr/local/bin/migrate"]
+    command: ["status"]
+    environment:
+      <<: *database
+      GO_WEB_MIGRATION_DATABASE: ${POSTGRES_DB:-app}
+
+  seed:
+    <<: *go-tool
+    entrypoint: ["/usr/local/bin/seed"]
+    environment:
+      <<: *database
+      APP_ENV: "${APP_ENV:-development}"
+      PASSWORD_HASH_WRITE_MODE: "${PASSWORD_HASH_WRITE_MODE:-legacy}"
+      SEED_SUPER_ADMIN_USERNAME: "${SEED_SUPER_ADMIN_USERNAME:-}"
+      SEED_SUPER_ADMIN_EMAIL: "${SEED_SUPER_ADMIN_EMAIL:-}"
+      SEED_SUPER_ADMIN_PASSWORD: "${SEED_SUPER_ADMIN_PASSWORD:-}"
+      SEED_CREATE_DEMO_USERS: "${SEED_CREATE_DEMO_USERS:-}"
+
+  snowflake:
+    <<: *go-tool
+    entrypoint: ["/usr/local/bin/snowflake"]
+    command: ["status"]
+    environment: *database
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

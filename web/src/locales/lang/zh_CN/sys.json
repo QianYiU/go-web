@@ -1,0 +1,287 @@
+{
+	"sys": {
+		"api": {
+			"operationSuccess": "操作成功",
+			"operationFailed": "操作失败",
+			"errorTip": "错误提示",
+			"successTip": "成功提示",
+			"errorMessage": "操作失败,系统异常!",
+			"timeoutMessage": "登录超时,请重新登录!",
+			"apiTimeoutMessage": "接口请求超时,请刷新页面重试!",
+			"apiRequestFailed": "请求出错，请稍候重试",
+			"networkException": "网络异常",
+			"networkExceptionMsg": "网络异常，请检查您的网络连接是否正常!",
+			"errMsg401": "用户没有权限（令牌、用户名、密码错误）!",
+			"errMsg403": "用户得到授权，但是访问是被禁止的。!",
+			"errMsg404": "网络请求错误,未找到该资源!",
+			"errMsg405": "网络请求错误,请求方法未允许!",
+			"errMsg408": "网络请求超时!",
+			"errMsg500": "服务器错误,请联系管理员!",
+			"errMsg501": "网络未实现!",
+			"errMsg502": "网络错误!",
+			"errMsg503": "服务不可用，服务器暂时过载或维护!",
+			"errMsg504": "网络超时!",
+			"errMsg505": "http版本不支持该请求!"
+		},
+		"login": {
+			"backSignIn": "返回",
+			"signInFormTitle": "登录到您的账户",
+			"mobileSignInFormTitle": "手机登录",
+			"qrSignInFormTitle": "二维码登录",
+			"signUpFormTitle": "注册",
+			"forgetFormTitle": "重置密码",
+			"signInPrimaryTitle": "欢迎回来",
+			"signInSecondTitle": "开箱即用的中后台管理系统",
+			"signInDesc": "输入您的个人详细信息开始使用！",
+			"policy": "我同意xxx隐私政策",
+			"scanSign": "扫码后点击'确认'，即可完成登录",
+			"loginButton": "登录",
+			"registerButton": "注册",
+			"rememberMe": "记住我",
+			"forgetPassword": "忘记密码?",
+			"otherSignIn": "其他登录方式",
+			"sendSmsButton": "发送验证码",
+			"sendSmsText": "{{second}}秒后重试",
+			"loginSuccessTitle": "登录成功",
+			"loginSuccessDesc": "欢迎回来",
+			"accountPlaceholder": "请输入账号",
+			"passwordPlaceholder": "请输入密码",
+			"confirmPasswordPlaceholder": "请输入确认密码",
+			"emaildPlaceholder": "请输入邮箱",
+			"smsPlaceholder": "请输入验证码",
+			"mobilePlaceholder": "请输入手机号码",
+			"policyPlaceholder": "勾选后才能注册",
+			"diffPwd": "两次输入密码不一致",
+			"userName": "账号",
+			"password": "密码",
+			"confirmPassword": "确认密码",
+			"email": "邮箱",
+			"smsCode": "短信验证码",
+			"mobile": "手机号码",
+			"registerAndAgree": "注册即我同意",
+			"termsOfService": " 服务条款 ",
+			"privacyPolicy": " 隐私政策 ",
+			"logout": "退出",
+			"signInFormDescription": "输入您的账号登录到您的账户",
+			"noAccount": "没有账号？",
+			"passwordPolicy": {
+				"requirements": "使用 {{min}} 至 {{max}} 个字符，至少包含一个字母和一个数字，并避免使用常见或已泄露的密码。",
+				"invalid": "新密码不符合要求。"
+			},
+			"passwordReset": {
+				"emailPrompt": "请输入与您的账号关联的邮箱地址。",
+				"delivery": "若 {{email}} 对应的账号可重置密码，您将收到邮件验证码。验证码有效期为 10 分钟。",
+				"emailInvalid": "请输入有效的邮箱地址。",
+				"sendCode": "发送验证码",
+				"changeEmail": "更改邮箱",
+				"resendCode": "重新发送验证码",
+				"resendCountdown": "{{seconds}} 秒后可重新发送",
+				"code": "邮箱验证码",
+				"codeInvalid": "请输入邮件中的 6 位数字验证码。",
+				"newPassword": "新密码",
+				"invalidOrExpiredCode": "验证码无效或已过期，请核对或重新获取。",
+				"tryLater": "尝试次数过多，请稍后重试。",
+				"sendFailed": "暂时无法发送验证码，请稍后重试。",
+				"resetFailed": "暂时无法重置密码，请稍后重试。",
+				"success": "密码已重置，请使用新密码登录。"
+			}
+		},
+		"tab": {
+			"fullscreen": "内容全屏",
+			"refresh": "刷新",
+			"close": "关闭标签页",
+			"closeOthers": "关闭其它标签页",
+			"closeAll": "关闭所有标签页",
+			"closeLeft": "关闭左侧标签页",
+			"closeRight": "关闭右侧标签页"
+		},
+		"nav": {
+			"dashboard": "仪表板",
+			"pages": "页面",
+			"others": "其他",
+			"ui": "UI",
+			"custom_ui_components": "自定义UI组件",
+			"workbench": "工作台",
+			"analysis": "分析",
+			"management": "管理",
+			"monitor": "系统监控",
+			"scheduled_task": "定时任务",
+			"user": {
+				"index": "用户",
+				"profile": "个人资料",
+				"account": "账户"
+			},
+			"system": {
+				"index": "系统",
+				"organization": "组织",
+				"permission": "权限",
+				"role": "角色",
+				"user": "用户",
+				"user_detail": "用户详情"
+			},
+			"blog": "博客",
+			"components": "组件",
+			"icon": "图标",
+			"animate": "动画",
+			"scroll": "滚动",
+			"markdown": "Markdown",
+			"editor": "富文本",
+			"i18n": "多语言",
+			"upload": "上传",
+			"chart": "图表",
+			"toast": "Toast",
+			"functions": "功能",
+			"clipboard": "剪贴板",
+			"token_expired": "Token失效",
+			"menulevel": {
+				"index": "多级菜单",
+				"1a": "多级菜单 1a",
+				"1b": {
+					"index": "多级菜单 1b",
+					"2a": "多级菜单 2a",
+					"2b": {
+						"index": "多级菜单 2b",
+						"3a": "多级菜单 3a",
+						"3b": "多级菜单 3b"
+					}
+				}
+			},
+			"disabled": "项目禁用",
+			"label": "项目标签",
+			"link": "链接",
+			"external_link": "外链",
+			"iframe": "内嵌",
+			"blank": "空白",
+			"calendar": "日历",
+			"kanban": "看板",
+			"permission": "权限",
+			"permission.page_test": "页面鉴权测试",
+			"error": {
+				"index": "异常页",
+				"403": "403",
+				"404": "404",
+				"500": "500"
+			}
+		},
+		"docs": "文档",
+		"settings": {
+			"title": "设置",
+			"mode": "模式",
+			"layout": "布局",
+			"stretch": "拉伸",
+			"stretchTip": "仅在屏幕宽度大于 1280px 时可用(xl)",
+			"presetThemes": "预设",
+			"font": "字体",
+			"family": "字体系列",
+			"size": "字体大小",
+			"page": "页面",
+			"breadcrumb": "面包屑",
+			"multiTab": "多标签",
+			"darkSidebar": "暗色侧边栏",
+			"accordion": "手风琴菜单",
+			"fullscreen": "全屏",
+			"exitFullscreen": "退出全屏"
+		}
+	},
+	"scheduledTask": {
+		"title": "定时任务",
+		"subtitle": "集中管理周期任务，并追踪每一次执行结果。",
+		"tabs": {
+			"tasks": "任务列表",
+			"runs": "执行记录"
+		},
+		"fields": {
+			"name": "任务名称",
+			"handler": "处理器",
+			"parameters": "任务参数",
+			"cron": "Cron 表达式",
+			"timezone": "时区",
+			"status": "状态",
+			"description": "说明",
+			"schedule": "执行计划",
+			"lastResult": "最近结果",
+			"nextRun": "下次执行",
+			"actions": "操作",
+			"task": "任务",
+			"trigger": "触发方式",
+			"startedAt": "开始时间",
+			"scheduledAt": "计划时间",
+			"duration": "耗时",
+			"output": "输出",
+			"error": "错误",
+			"syncStatus": "调度状态",
+			"timeoutSeconds": "执行超时（秒）"
+		},
+		"status": {
+			"enabled": "已启用",
+			"disabled": "已停用"
+		},
+		"runStatus": {
+			"QUEUED": "排队中",
+			"RUNNING": "执行中",
+			"SUCCESS": "成功",
+			"FAILED": "失败",
+			"SKIPPED": "已跳过"
+		},
+		"trigger": {
+			"SCHEDULED": "定时触发",
+			"MANUAL": "手动执行",
+			"RECOVERY": "恢复补跑"
+		},
+		"form": {
+			"createTitle": "新建定时任务",
+			"editTitle": "编辑定时任务",
+			"description": "选择系统已注册的处理器并配置执行时间。任务参数中不要填写密钥。",
+			"invalidJson": "请输入有效的 JSON 对象",
+			"required": "此项必填",
+			"useExample": "使用参数示例",
+			"preview": "预览执行时间",
+			"nextFive": "未来五次执行"
+		},
+		"actions": {
+			"create": "新建任务",
+			"save": "保存任务",
+			"cancel": "取消",
+			"runNow": "立即执行",
+			"edit": "编辑",
+			"logs": "查看记录",
+			"delete": "删除",
+			"clean": "清理已结束记录"
+		},
+		"messages": {
+			"created": "任务已创建",
+			"updated": "任务已更新",
+			"statusChanged": "任务状态已更新",
+			"queued": "任务已进入执行队列",
+			"deleted": "任务已删除",
+			"runDeleted": "执行记录已删除",
+			"runsCleaned": "本次已清理 {{count}} 条执行记录，剩余记录可再次清理"
+		},
+		"confirm": {
+			"deleteTask": "确定删除该任务吗？已有执行记录会保留。",
+			"deleteRun": "确定删除该执行记录吗？",
+			"cleanRuns": "分批清理已结束的周期执行记录？每次最多处理约 20 秒，剩余记录可再次清理。手动执行记录将保留，以便重试时返回原结果。"
+		},
+		"filters": {
+			"searchTasks": "搜索任务名称",
+			"searchRuns": "搜索执行记录",
+			"status": "全部状态",
+			"task": "全部任务",
+			"trigger": "全部触发方式"
+		},
+		"pagination": {
+			"total": "共 {{total}} 条"
+		},
+		"runDetail": {
+			"title": "执行详情"
+		},
+		"syncStatus": {
+			"PENDING": "等待生效",
+			"SYNCED": "已生效",
+			"FAILED": "失败"
+		}
+	},
+	"api": {
+		"conflictMessage": "操作冲突，请刷新数据后检查并重试。"
+	}
+}
