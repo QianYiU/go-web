@@ -99,7 +99,7 @@ func (s *Service) Register(ctx context.Context, input Registration) (Profile, er
 	if err != nil {
 		return Profile{}, err
 	}
-	return profile(user), nil
+	return ProfileFromUser(user), nil
 }
 
 func (s *Service) prepare(ctx context.Context, input Registration, checkSwitch bool) (db.AccountInsertParams, error) {
@@ -136,7 +136,7 @@ func (s *Service) prepare(ctx context.Context, input Registration, checkSwitch b
 	return db.AccountInsertParams{Email: email, Username: input.Username, PasswordHash: hash}, nil
 }
 
-func identityConflict(err error) error {
+func IdentityConflict(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName != "users_pkey" {
 		return &httpx.APIError{Code: http.StatusConflict, Message: "Email or username already exists"}
@@ -154,7 +154,7 @@ func (s *Service) insert(ctx context.Context, q *db.Queries, args db.AccountInse
 	}
 	args.ID = id
 	u, err := q.AccountInsert(ctx, args)
-	return u, identityConflict(err)
+	return u, IdentityConflict(err)
 }
 
 // Create is the protected alternative to self-registration for A2.
@@ -171,5 +171,5 @@ func (s *Service) Create(ctx context.Context, actor security.Actor, input Regist
 	if err != nil {
 		return Profile{}, err
 	}
-	return profile(user), nil
+	return ProfileFromUser(user), nil
 }

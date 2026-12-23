@@ -68,10 +68,13 @@ func lockAccounts(ctx context.Context, tx pgx.Tx, actor Actor, userIDs []int64, 
 
 // Targets lists managed objects. SessionIDs selects individual devices of
 // those users. RevokeAll locks every target session for credential changes.
+// ProhibitSelf rejects operations that target the acting account, even when
+// another administrator is available.
 type Targets struct {
 	UserIDs, RoleIDs []int64
 	SessionIDs       []string
 	RevokeAll        bool
+	ProhibitSelf     bool
 }
 
 // Mutation uses the supplied transaction for all business SQL. A successful
@@ -105,6 +108,9 @@ func (p *Policy) Run(ctx context.Context, actor Actor, permission string, target
 		}
 		if permission == "user:reset-password" && slices.Contains(targets.UserIDs, current.ID) {
 			return forbidden("Use the change-password endpoint for your own account")
+		}
+		if targets.ProhibitSelf && slices.Contains(targets.UserIDs, current.ID) {
+			return forbidden("You cannot disable or delete your own account")
 		}
 		if err := checkTargets(ctx, q, current, User, targets.UserIDs); err != nil {
 			return err

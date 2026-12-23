@@ -44,8 +44,29 @@ func operationFor(method, path string) (module, action string, ordinary bool) {
 		if path == "/role/:id/access" {
 			action = "assign-access"
 		}
-	case "permission", "department", "sys-config":
-	case "position":
+	case "users":
+		if path == "/users/:id/password" {
+			action = "reset-password"
+		}
+	case "online-user":
+		module, action = "auth", "kickout"
+	case "scheduled-task":
+		ordinary = true
+		switch path {
+		case "/scheduled-task/preview":
+			return "", "", false
+		case "/scheduled-task/:id/run":
+			action = "run"
+		case "/scheduled-task/:id/status":
+			action = "change-status"
+		}
+	case "scheduled-task-run":
+		ordinary = true
+		if path == "/scheduled-task-run/clean" {
+			action = "clean"
+		}
+	case "permission", "department", "sys-config", "menu":
+	case "position", "notice":
 		ordinary = true
 	case "dictionary":
 		if len(parts) < 2 {

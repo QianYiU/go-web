@@ -10,14 +10,15 @@ API_URL ?= http://127.0.0.1:3000
 .PHONY: help init dev worker build clean health ready
 .PHONY: db-seed snowflake-status register-auth-session-cleanup register-log-cleanup
 .PHONY: test test-race vet fmt tidy sqlc sqlc-check check
-.PHONY: db-status db-migrate test-contract test-integration
+.PHONY: db-status db-migrate test-contract test-integration test-e2e test-browser require-test-env
+.PHONY: openapi test-web-contract
 .PHONY: web-install web-dev web-check web-build web-preview
-.PHONY: deploy-init up down ps logs
+.PHONY: deploy-init image-offline up down ps logs
 
 help: ## 查看可用命令
 	@awk 'BEGIN {print "在项目根目录执行 make <命令>"} \
 		/^##@ / {printf "\n%s\n", substr($$0, 5)} \
-		/^[a-z-]+:.*## / {split($$0, a, ":"); sub(/^.*## /, ""); printf "  %-16s %s\n", a[1], $$0}' Makefile
+		/^[a-z0-9-]+:.*## / {split($$0, a, ":"); sub(/^.*## /, ""); printf "  %-16s %s\n", a[1], $$0}' Makefile
 
 ##@ 后端开发
 init: server/.env ## 初始化后端配置并下载 Go 依赖
@@ -30,7 +31,7 @@ server/.env deploy/.env: %: %.example
 dev: ## 启动 Go API，按 Ctrl+C 停止
 	cd server && $(GO) run ./cmd/api
 
-worker: ## 启动邮件 Worker（需开启 SMTP）
+worker: ## 启动调度 Worker，按 SMTP 配置消费邮件
 	cd server && $(GO) run ./cmd/worker
 
 build: ## 编译 API、Worker、迁移、初始化和节点管理命令到 server/bin/
@@ -54,11 +55,21 @@ test: ## 运行 Go 测试
 test-race: ## 运行 Go 竞态测试
 	cd server && $(GO) test -race ./...
 
-test-contract: ## 比对已注册路由和 101 条目标接口，报告未接入的路由
+test-contract: ## 核对 101 条路由与 100 个 OpenAPI 操作
 	cd server && $(GO) test -count=1 -v ./test/contract
 
-test-integration: ## 在显式指定的隔离 PostgreSQL 和 Redis 测试库运行集成测试
+require-test-env:
 	@test -n "$$GO_WEB_TEST_DATABASE_URL" && test -n "$$GO_WEB_TEST_REDIS_ADDR" && test -n "$$GO_WEB_TEST_REDIS_DB" && test -n "$$GO_WEB_TEST_ASYNQ_REDIS_DB" && test "$$GO_WEB_TEST_REDIS_DB" != "$$GO_WEB_TEST_ASYNQ_REDIS_DB" || { echo "请按 README 设置独立的 PostgreSQL 测试库和两个不同的 Redis 测试库" >&2; exit 1; }
+
+test-e2e: require-test-env ## 启动真实 API 和 Worker，验证 101 条路由与任务执行
+	@$(MAKE) build
+	cd server && GO_WEB_TEST_BIN="$(CURDIR)/server/bin" $(GO) test -race -count=1 -v ./internal/app ./test/e2e
+
+test-browser: require-test-env ## 用本机 Chrome 验证隔离环境中的管理端业务流程
+	@$(MAKE) build
+	cd server && GO_WEB_TEST_BIN="$(CURDIR)/server/bin" $(GO) test -tags=browser -count=1 -v ./test/e2e -run '^TestBrowser$$'
+
+test-integration: require-test-env ## 在显式指定的隔离 PostgreSQL 和 Redis 测试库运行集成测试
 	@$(MAKE) build
 	cd server && GO_WEB_TEST_BIN="$(CURDIR)/server/bin" $(GO) test -race -count=1 -v ./...
 
@@ -95,7 +106,13 @@ sqlc-check: ## 检查 SQL 和生成代码的一致性
 	cd server && $(SQLC) vet
 	cd server && $(SQLC) diff
 
-##@ 前端
+##@ 前端与 OpenAPI
+openapi: ## 根据前端 Zod 契约和路由清单更新 OpenAPI（需要 web 依赖）
+	node server/openapi/generate.mjs
+
+test-web-contract: ## 检查 OpenAPI 是否过期，验证前端服务和 Zod 契约
+	node --test server/test/contract/frontend.test.mjs web/tests/*.test.mjs
+
 web-install: ## 安装前端依赖
 	cd web && $(PNPM) install
 
@@ -114,10 +131,26 @@ web-preview: ## 在 127.0.0.1:4173 静态预览已有的 web/dist
 
 ##@ Docker Compose
 deploy-init: deploy/.env ## 初始化独立部署配置，保留已有文件
-	@echo "启动前请确认 deploy/.env 中的 POSTGRES_PASSWORD 已设置。"
+	@echo "启动前请在 deploy/.env 中分别设置 POSTGRES_PASSWORD 和 RUNTIME_DB_PASSWORD。"
 
-up: ## 构建并启动 API、独立 PostgreSQL 和 Redis
-	cd deploy && docker compose up -d --build --wait
+GO_WEB_IMAGE ?= go-web-server:local
+image-offline: ## 从本机 Go 模块缓存和已有基础镜像构建，GO_WEB_IMAGE 指定本地标签
+	@set -eu; context=$$(mktemp -d); trap 'rm -rf "$$context"' EXIT; \
+	cd server; cp -R cmd internal db openapi go.mod go.sum "$$context/"; \
+	GOPROXY=off $(GO) mod verify; GOPROXY=off $(GO) mod vendor -o "$$context/vendor"; \
+	docker build --network=none --build-arg DEPS=vendored -t "$(GO_WEB_IMAGE)" -f ../deploy/Dockerfile "$$context"
+
+up: ## 迁移并启动 API 与 Worker，首次初始化加 SEED=1，使用预构建镜像加 BUILD=0
+ifneq ($(BUILD),0)
+	cd deploy && docker compose build api
+endif
+	cd deploy && docker compose up -d --wait postgres redis
+	cd deploy && docker compose run --rm -T --no-deps migrate up
+	cd deploy && docker compose run --rm -T --no-deps grants < runtime.sql
+ifeq ($(SEED),1)
+	cd deploy && docker compose run --rm -T --no-deps seed
+endif
+	cd deploy && docker compose up -d --wait --no-build api worker
 
 down: ## 停止 Compose 服务，保留数据库卷
 	cd deploy && docker compose down

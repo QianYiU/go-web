@@ -3,7 +3,7 @@ import { Popconfirm, Table, Tree } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { DataNode } from "antd/es/tree";
 import type { Key } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { createRoleSchema } from "#/contracts/access";
@@ -80,8 +80,8 @@ export default function RolePage() {
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [accessOpen, setAccessOpen] = useState(false);
 	const [accessRole, setAccessRole] = useState<RoleItem | null>(null);
-	const [checkedPermissionIds, setCheckedPermissionIds] = useState<string[]>([]);
-	const [checkedMenuIds, setCheckedMenuIds] = useState<string[]>([]);
+	const [editedPermissionIds, setEditedPermissionIds] = useState<string[]>();
+	const [editedMenuIds, setEditedMenuIds] = useState<string[]>();
 	const accessRoleId = accessRole?.id;
 	const form = useForm<RoleFormValues>({ defaultValues: { ...DEFAULT_FORM }, resolver: sharedZodResolver<RoleFormValues>(createRoleSchema) });
 
@@ -95,19 +95,19 @@ export default function RolePage() {
 		queryFn: () => roleService.list(),
 	});
 
-	const { data: permissions = [], isLoading: permissionsLoading } = useQuery({
+	const { data: permissions = [], isSuccess: permissionsReady } = useQuery({
 		queryKey: ["permissions"],
 		queryFn: () => permissionService.list(),
 		enabled: accessOpen,
 	});
 
-	const { data: menus = [], isLoading: menusLoading } = useQuery({
+	const { data: menus = [], isSuccess: menusReady } = useQuery({
 		queryKey: ["menus", "all"],
 		queryFn: () => menuService.treeAll(),
 		enabled: accessOpen,
 	});
 
-	const { data: accessData, isLoading: accessLoading } = useQuery({
+	const { data: accessData, isSuccess: accessReady, isFetching: fetchingAccess } = useQuery({
 		queryKey: ["role-access", accessRoleId],
 		queryFn: () => roleService.getAccess(requireAccessRoleId()),
 		enabled: accessOpen && Boolean(accessRoleId),
@@ -118,11 +118,11 @@ export default function RolePage() {
 	const permissionTreeData = useMemo(() => buildPermissionTree(permissions, assignablePermissionIds), [permissions, assignablePermissionIds]);
 	const menuTreeData = useMemo(() => buildMenuTree(menus, assignableMenuIds), [menus, assignableMenuIds]);
 
-	useEffect(() => {
-		if (!accessData) return;
-		setCheckedPermissionIds(accessData.permissionIds.filter((id) => assignablePermissionIds.has(id)));
-		setCheckedMenuIds(accessData.menuIds.filter((id) => assignableMenuIds.has(id)));
-	}, [accessData, assignableMenuIds, assignablePermissionIds]);
+	// Menu ancestors returned by the API do not grant their other descendants.
+	// Keep explicit selections independent, including while access data loads.
+	const checkedPermissionIds = editedPermissionIds ?? accessData?.permissionIds ?? [];
+	const checkedMenuIds = editedMenuIds ?? accessData?.menuIds ?? [];
+	const canSaveAccess = canAssignAccess && accessReady && !fetchingAccess && permissionsReady && menusReady;
 
 	const createMutation = useMutation({
 		mutationFn: (d: CreateRoleReq) => roleService.create(d),
@@ -153,9 +153,12 @@ export default function RolePage() {
 	const closeModal = () => { setModalOpen(false); form.reset({ ...DEFAULT_FORM }); };
 	const openAccess = (role: RoleItem) => {
 		if (!canAssignAccess || !role.allowedActions?.includes("assignAccess")) return;
-		setAccessRole(role); setCheckedPermissionIds([]); setCheckedMenuIds([]); setAccessOpen(true);
+		setAccessRole(role);
+		setEditedPermissionIds(undefined);
+		setEditedMenuIds(undefined);
+		setAccessOpen(true);
 	};
-	const closeAccess = () => { setAccessOpen(false); setAccessRole(null); setCheckedPermissionIds([]); setCheckedMenuIds([]); };
+	const closeAccess = () => { setAccessOpen(false); setAccessRole(null); };
 
 	const onSubmit = (values: RoleFormValues) => {
 		if (editingId) updateMutation.mutate({ id: editingId, ...values, order: Number(values.order) });
@@ -163,7 +166,7 @@ export default function RolePage() {
 	};
 
 	const saveAccess = () => {
-		if (!accessRole) return;
+		if (!accessRole || !canSaveAccess) return;
 		accessMutation.mutate({
 			permissionIds: checkedPermissionIds.filter((id) => assignablePermissionIds.has(id)),
 			menuIds: checkedMenuIds.filter((id) => assignableMenuIds.has(id)),
@@ -241,30 +244,32 @@ export default function RolePage() {
 							<div className="mb-3 text-sm font-medium">Permissions</div>
 							<Tree
 								checkable
+								checkStrictly
 								blockNode
 								height={320}
 								treeData={permissionTreeData}
 								checkedKeys={checkedPermissionIds}
-								disabled={!canAssignAccess || permissionsLoading || accessLoading}
-								onCheck={(keys) => setCheckedPermissionIds(getCheckedKeys(keys).filter((id) => assignablePermissionIds.has(id)))}
+								disabled={!canSaveAccess || accessMutation.isPending}
+								onCheck={(keys) => setEditedPermissionIds(getCheckedKeys(keys))}
 							/>
 						</div>
 						<div className="min-h-80 rounded-md border p-3">
 							<div className="mb-3 text-sm font-medium">Menus</div>
 							<Tree
 								checkable
+								checkStrictly
 								blockNode
 								height={320}
 								treeData={menuTreeData}
 								checkedKeys={checkedMenuIds}
-								disabled={!canAssignAccess || menusLoading || accessLoading}
-								onCheck={(keys) => setCheckedMenuIds(getCheckedKeys(keys).filter((id) => assignableMenuIds.has(id)))}
+								disabled={!canSaveAccess || accessMutation.isPending}
+								onCheck={(keys) => setEditedMenuIds(getCheckedKeys(keys))}
 							/>
 						</div>
 					</div>
 					<DialogFooter>
 						<Button variant="outline" type="button" onClick={closeAccess}>Cancel</Button>
-						<Button type="button" disabled={!canAssignAccess || accessMutation.isPending || accessLoading} onClick={saveAccess}>Save</Button>
+						<Button type="button" disabled={!canSaveAccess || accessMutation.isPending} onClick={saveAccess}>Save</Button>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>

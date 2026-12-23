@@ -148,7 +148,7 @@ func (a PolicyActor) actions(kind Kind, id int64, target scope) []string {
 	if slices.Contains(a.Permissions, string(kind)+":update") {
 		actions = append(actions, "update")
 	}
-	if !target.system && slices.Contains(a.Permissions, string(kind)+":delete") {
+	if !target.system && slices.Contains(a.Permissions, string(kind)+":delete") && !(kind == User && id == a.ID) {
 		actions = append(actions, "delete")
 	}
 	if kind == Role && slices.Contains(a.Permissions, "role:assign-access") {

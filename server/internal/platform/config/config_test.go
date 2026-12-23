@@ -15,7 +15,7 @@ func TestDefaultsWithoutDotEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Environment != "development" || c.HTTP.Addr != "127.0.0.1:3000" || c.HTTP.APIPrefix != "api" || c.Database.URL != "" || c.Redis.DB != 0 || c.Redis.AsynqDB != 1 || c.Redis.Prefix != "go-web:development" || c.JWT.Secret != "" {
+	if !c.HTTP.SwaggerEnabled || c.OutboxRetentionDays != 30 || c.WorkerHealthPort != 0 || c.Environment != "development" || c.HTTP.Addr != "127.0.0.1:3000" || c.HTTP.APIPrefix != "api" || c.Database.URL != "" || c.Redis.DB != 0 || c.Redis.AsynqDB != 1 || c.Redis.Prefix != "go-web:development" || c.JWT.Secret != "" {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
 }
@@ -29,6 +29,10 @@ func TestValidation(t *testing.T) {
 		{"JWT_SECRET", "short", "JWT_SECRET"},
 		{"JWT_EXPIRES_IN", "1y", "JWT_EXPIRES_IN"},
 		{"LOG_COMPRESS", "perhaps", "LOG_COMPRESS"},
+		{"SWAGGER_ENABLED", "nope", "SWAGGER_ENABLED"},
+		{"SCHEDULED_TASK_OUTBOX_RETENTION_DAYS", "0", "SCHEDULED_TASK_OUTBOX_RETENTION_DAYS"},
+		{"SCHEDULED_TASK_OUTBOX_RETENTION_DAYS", "3651", "SCHEDULED_TASK_OUTBOX_RETENTION_DAYS"},
+		{"WORKER_HEALTH_PORT", "65536", "WORKER_HEALTH_PORT"},
 		{"API_PREFIX", "admin:*", "API_PREFIX"},
 		{"REDIS_PREFIX", "go-web:../other", "REDIS_PREFIX"},
 		{"REDIS_PREFIX", "go-web:*", "REDIS_PREFIX"},

@@ -24,6 +24,9 @@ type Config struct {
 	Snowflake             Snowflake
 	PasswordHashWriteMode string
 	SMTP                  SMTP
+	Upload                Upload
+	OutboxRetentionDays   int
+	WorkerHealthPort      int
 }
 
 type Snowflake struct {
@@ -41,6 +44,7 @@ const (
 )
 
 type HTTP struct {
+	SwaggerEnabled    bool
 	Addr              string
 	APIPrefix         string
 	TrustedProxyCIDRs []string
@@ -115,9 +119,19 @@ func parseEnv(lookupEnv func(string) (string, bool), process Process) (Config, e
 	env := lookup(getenv)
 	value, intValue, boolValue := env.value, env.intValue, env.boolValue
 	var c Config
+	var err error
 	c.Environment = value("APP_ENV", value("NODE_ENV", "development"))
 	if c.Environment != "development" && c.Environment != "test" && c.Environment != "production" {
 		return c, fmt.Errorf("APP_ENV must be development, test or production")
+	}
+	if c.HTTP.SwaggerEnabled, err = boolValue("SWAGGER_ENABLED", true); err != nil {
+		return c, err
+	}
+	if c.OutboxRetentionDays, err = intValue("SCHEDULED_TASK_OUTBOX_RETENTION_DAYS", 30, 1, 3650); err != nil {
+		return c, err
+	}
+	if c.WorkerHealthPort, err = intValue("WORKER_HEALTH_PORT", 0, 0, 65535); err != nil {
+		return c, err
 	}
 	c.HTTP.Addr = value("HTTP_ADDR", "127.0.0.1:3000")
 	_, port, err := net.SplitHostPort(c.HTTP.Addr)
@@ -169,6 +183,9 @@ func parseEnv(lookupEnv func(string) (string, bool), process Process) (Config, e
 		return c, fmt.Errorf("PASSWORD_HASH_WRITE_MODE must be legacy or scrypt-v1")
 	}
 	if c.SMTP, err = parseSMTP(env); err != nil {
+		return c, err
+	}
+	if c.Upload, err = parseUpload(env); err != nil {
 		return c, err
 	}
 	c.Database.URL = getenv("DATABASE_URL")

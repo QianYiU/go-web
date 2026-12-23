@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { createNoticeSchema } from "#/contracts/settings";
 import type { CreateNoticeReq, UpdateNoticeReq } from "@/api/services/noticeService";
 import noticeService from "@/api/services/noticeService";
+import { useAuthCheck } from "@/components/auth/use-auth";
 import { Icon } from "@/components/icon";
 import { queryClient } from "@/lib/query-client";
 import { Badge } from "@/ui/badge";
@@ -32,6 +33,9 @@ type NoticeFormValues = {
 const DEFAULT_FORM: NoticeFormValues = { title: "", content: "", type: 1, status: 1 };
 
 export default function NoticePage() {
+	const { check } = useAuthCheck();
+	const canEdit = check("notice:update");
+	const canDelete = check("notice:delete");
 	const [page, setPage] = useState(1);
 	const [pageSize, setPageSize] = useState(10);
 	const [keyword, setKeyword] = useState("");
@@ -85,13 +89,21 @@ export default function NoticePage() {
 			render: (v) => v ? new Date(v).toLocaleString() : "-",
 		},
 		{
-			title: "Action", key: "operation", align: "center", width: 100,
+			title: "Action", key: "operation", align: "center", width: 100, hidden: !canEdit && !canDelete,
 			render: (_, record) => (
 				<div className="flex w-full justify-center text-gray-500">
-					<Button variant="ghost" size="icon" onClick={() => openEdit(record)}><Icon icon="solar:pen-bold-duotone" size={18} /></Button>
-					<Popconfirm title="Delete this notice?" onConfirm={() => deleteMutation.mutate(record.id)} okText="Yes" cancelText="No">
-						<Button variant="ghost" size="icon"><Icon icon="mingcute:delete-2-fill" size={18} className="text-error!" /></Button>
-					</Popconfirm>
+					{canEdit && (
+						<Button variant="ghost" size="icon" aria-label="Edit notice" onClick={() => openEdit(record)}>
+							<Icon icon="solar:pen-bold-duotone" size={18} />
+						</Button>
+					)}
+					{canDelete && (
+						<Popconfirm title="Delete this notice?" onConfirm={() => deleteMutation.mutate(record.id)} okText="Yes" cancelText="No">
+							<Button variant="ghost" size="icon" aria-label="Delete notice">
+								<Icon icon="mingcute:delete-2-fill" size={18} className="text-error!" />
+							</Button>
+						</Popconfirm>
+					)}
 				</div>
 			),
 		},
@@ -105,7 +117,7 @@ export default function NoticePage() {
 						<span className="text-lg font-semibold">Notice Management</span>
 						<Input placeholder="Search..." className="ml-4 w-60" value={keyword} onChange={(e) => { setKeyword(e.target.value); setPage(1); }} />
 					</div>
-					<Button onClick={openCreate}>New</Button>
+					{check("notice:create") && <Button onClick={openCreate}>New</Button>}
 				</div>
 			</CardHeader>
 			<CardContent>

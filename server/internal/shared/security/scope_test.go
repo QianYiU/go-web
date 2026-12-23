@@ -28,7 +28,7 @@ func TestManagementScope(t *testing.T) {
 		target scope
 		want   []string
 	}{
-		{User, 1, scope{}, []string{"update", "delete"}},
+		{User, 1, scope{}, []string{"update"}},
 		{User, 2, scope{permissionIDs: []int64{1}}, []string{"update", "delete", "resetPassword"}},
 		{User, 3, scope{protected: true}, []string{}},
 		{Role, 4, scope{permissionIDs: []int64{1, 5}}, []string{}},

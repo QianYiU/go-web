@@ -20,7 +20,6 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	redisclient "github.com/redis/go-redis/v9"
 
 	"go-web/server/internal/app"
 	"go-web/server/internal/db"
@@ -42,42 +41,14 @@ func TestCommands(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	dir := t.TempDir()
-	dsn := testDSN(t, pool)
-	prefix := "go-web:cmd:" + uuid.NewString()
-	redis := os.Getenv("GO_WEB_TEST_REDIS_ADDR")
-	asynqDB, err := strconv.Atoi(os.Getenv("GO_WEB_TEST_ASYNQ_REDIS_DB"))
-	if err != nil || redis == "" {
-		t.Fatal("set the test Redis address and queue DB")
-	}
-	cacheDB, err := strconv.Atoi(os.Getenv("GO_WEB_TEST_REDIS_DB"))
-	if err != nil || cacheDB == asynqDB {
-		t.Fatal("set a distinct test Redis cache DB")
-	}
-	t.Cleanup(func() {
-		client := redisclient.NewClient(&redisclient.Options{Addr: redis, DB: cacheDB, Password: os.Getenv("GO_WEB_TEST_REDIS_PASSWORD")})
-		defer client.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		it := client.Scan(ctx, 0, prefix+":*", 100).Iterator()
-		var keys []string
-		for it.Next(ctx) {
-			keys = append(keys, it.Val())
-		}
-		if err := it.Err(); err != nil {
-			t.Error(err)
-		}
-		if len(keys) > 0 {
-			if err := client.Del(ctx, keys...).Err(); err != nil {
-				t.Error(err)
-			}
-		}
-	})
+	dsn := testutil.PostgresDSN(t, pool)
+	prefix, redis := testutil.ProcessRedis(t, core.QueueName, "mail")
 	cmd := func(name string, args ...string) *exec.Cmd {
 		c := exec.CommandContext(ctx, filepath.Join(bin, name), args...)
 		c.Dir = dir
 		c.Env = []string{"DATABASE_URL=" + dsn, "APP_ENV=production", "REDIS_PREFIX=" + prefix,
-			"REDIS_ADDR=" + redis, "REDIS_PASSWORD=" + os.Getenv("GO_WEB_TEST_REDIS_PASSWORD"),
-			"REDIS_DB=" + os.Getenv("GO_WEB_TEST_REDIS_DB"), "ASYNQ_REDIS_DB=" + strconv.Itoa(asynqDB)}
+			"REDIS_ADDR=" + redis.Addr, "REDIS_PASSWORD=" + redis.Password,
+			"REDIS_DB=" + os.Getenv("GO_WEB_TEST_REDIS_DB"), "ASYNQ_REDIS_DB=" + strconv.Itoa(redis.DB)}
 		return c
 	}
 	secret := "Seed9-" + uuid.NewString()
@@ -132,8 +103,6 @@ func TestCommands(t *testing.T) {
 		}
 	}
 
-	// SMTP is opt-in. When it is off there is no consumer to start.
-	run(cmd("worker"), true)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -141,37 +110,27 @@ func TestCommands(t *testing.T) {
 	addr := listener.Addr().String()
 	listener.Close()
 	api := cmd("api")
+	smtpEnv, codes := resetMailbox(t)
+	api.Env = append(api.Env, smtpEnv...)
 	run(cmd("api"), false)
 	api.Env = append(api.Env, "DATABASE_STATEMENT_TIMEOUT_MS=25000", "CORS_ORIGINS=", "HTTP_ADDR="+addr, "JWT_SECRET="+uuid.NewString(), "JWT_REFRESH_SECRET="+uuid.NewString())
 	worker := cmd("worker")
 	// No email is enqueued here. SMTP delivery is covered by the fake server
 	// in internal/platform/mail. This check focuses on the actual worker registration.
 	worker.Env = append(worker.Env, "SMTP_ENABLED=true", "SMTP_HOST=127.0.0.1", "SMTP_PORT=1", "SMTP_FROM_EMAIL=sender@example.org")
-	for _, c := range []*exec.Cmd{api, worker} {
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
-		defer func() {
-			if c.ProcessState == nil {
-				_ = c.Process.Kill()
-				_ = c.Wait()
-			}
-		}()
+	if err := api.Start(); err != nil {
+		t.Fatal(err)
 	}
-	inspector := asynq.NewInspector(asynq.RedisClientOpt{Addr: redis, Password: os.Getenv("GO_WEB_TEST_REDIS_PASSWORD"), DB: asynqDB})
+	defer func() {
+		if api.ProcessState == nil {
+			_ = api.Process.Kill()
+			_ = api.Wait()
+		}
+	}()
+	// The inventory tests inspect queued snapshots before a consumer can
+	// claim them. Start the combined worker after those checks.
+	inspector := asynq.NewInspector(redis)
 	defer inspector.Close()
-	waitUntil(t, func() bool {
-		servers, err := inspector.Servers()
-		if err != nil {
-			t.Fatal("inspect mail worker", err)
-		}
-		for _, s := range servers {
-			if s.PID == worker.Process.Pid && s.Queues[prefix+":mail"] == 1 && s.Concurrency == 5 {
-				return true
-			}
-		}
-		return false
-	})
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
 	check := func(path string) bool {
@@ -197,7 +156,32 @@ func TestCommands(t *testing.T) {
 	if res.StatusCode != http.StatusForbidden || res.Header.Get("Access-Control-Allow-Origin") != "" {
 		t.Fatal("explicitly empty CORS allowlist granted cross-origin access")
 	}
-	exerciseHTTP(t, "http://"+addr, secret, pool)
+	exerciseHTTP(t, "http://"+addr, secret, pool, codes)
+	if err := worker.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if worker.ProcessState == nil {
+			_ = worker.Process.Kill()
+			_ = worker.Wait()
+		}
+	}()
+	waitUntil(t, func() bool {
+		servers, err := inspector.Servers()
+		if err != nil {
+			t.Fatal("inspect mail worker", err)
+		}
+		var mail, tasks bool
+		for _, s := range servers {
+			if s.PID == worker.Process.Pid && s.Queues[prefix+":mail"] == 1 && s.Concurrency == 5 {
+				mail = true
+			}
+			if s.PID == worker.Process.Pid && s.Queues[prefix+":"+core.QueueName] == 1 {
+				tasks = true
+			}
+		}
+		return mail && tasks
+	})
 	var nodes []db.SnowflakeNode
 	if err := json.Unmarshal(run(cmd("snowflake", "status"), true), &nodes); err != nil {
 		t.Fatal("invalid node listing")

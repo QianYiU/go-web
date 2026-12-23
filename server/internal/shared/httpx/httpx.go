@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -246,6 +247,11 @@ func BindJSON(c *gin.Context, dst any, strict bool) bool {
 	reader := io.LimitReader(c.Request.Body, 1<<20+1)
 	raw, err := io.ReadAll(reader)
 	if err != nil {
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			Error(c, &APIError{Code: http.StatusRequestTimeout, Message: "Request body timed out"})
+			return false
+		}
 		Error(c, &APIError{Code: 400, Message: "Could not read request body"})
 		return false
 	}

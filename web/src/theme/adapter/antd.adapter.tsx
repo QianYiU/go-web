@@ -10,6 +10,10 @@ import type { UILibraryAdapter } from "../type";
 import { useSettings } from "@/store/settingStore";
 import { removePx } from "@/utils/theme";
 
+// Radix modal dialogs disable pointer events outside their content.
+const getPopupContainer = (trigger?: HTMLElement) =>
+	trigger?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? document.body;
+
 export const AntdAdapter: UILibraryAdapter = ({ mode, children }) => {
 	const { language } = useLocale();
 	const { themeColorPresets, fontFamily, fontSize } = useSettings();
@@ -57,6 +61,7 @@ export const AntdAdapter: UILibraryAdapter = ({ mode, children }) => {
 
 	return (
 		<ConfigProvider
+			getPopupContainer={getPopupContainer}
 			locale={language.antdLocal}
 			theme={{ algorithm, token, components }}
 			tag={{

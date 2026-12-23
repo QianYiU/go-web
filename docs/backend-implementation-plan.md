@@ -1,10 +1,10 @@
 # Go 后端实现计划与多 Agent 任务表
 
-**基线日期 2026-12-14 · 2026-12-16 第三批验收通过 · 2026-12-17 第四批前专项修复通过 · 17/27 项后端任务完成**
+**基线日期 2026-12-14 · 2026-12-16 第三批验收通过 · 2026-12-18 第四批验收通过 · 2026-12-19 第五批验收通过 · 27/27 项后端任务完成 · W1 浏览器联调通过**
 
 目标是让本项目的 `web/` 使用 Go API 完成原 Nest 后台的业务流程。以 **101 条 HTTP 路由、25 张业务及基础设施表、4 个内置任务处理器** 为验收范围。后台队列、审计、初始化和运维行为也要验收，不能只统计已注册的路由。
 
-**当前进度**　[P0 总装与验收](progress/P0.md)、[B1 数据库](progress/B1.md)、[B2 HTTP](progress/B2.md)、[B3 Redis 与队列](progress/B3.md) 已完成。[第二批](progress/batch2.md)已完成发号、密码、授权与审计、初始化、邮件和调度公共能力。[第三批](progress/batch3.md)已完成账户与登录、健康检查、角色与权限、部门与岗位、字典与配置、审计查询与清理。真实 API 已跑通初始管理员登录、读取授权、刷新与退出，覆盖 58/101 条目标路由。[第四批前专项修复](progress/pre-batch4.md)已完成，沿用原任务状态和计数。第四批尚未启动，剩余 43 条路由。
+**当前进度**　[P0 总装与验收](progress/P0.md)、[B1 数据库](progress/B1.md)、[B2 HTTP](progress/B2.md)、[B3 Redis 与队列](progress/B3.md) 已完成。[第二批](progress/batch2.md)已完成发号、密码、授权与审计、初始化、邮件和调度公共能力。[第三批](progress/batch3.md)已完成账户与登录、健康检查、角色与权限、部门与岗位、字典与配置、审计查询与清理。[第四批前专项修复](progress/pre-batch4.md)通过后，[第四批](progress/batch4.md)已完成 A2、A3、R2、C2、F1、T1、T2。真实 API 已验证 101/101 条目标路由。[第五批](progress/batch5.md)完成 [T3 调度与执行](progress/T3.md)、[X1 全量契约](progress/X1.md)和 [X2 部署恢复](progress/X2.md)。[W1 浏览器联调](progress/W1.md)已用 Chrome、真实 API 与 Worker 独立验收。
 
 [任务表](#tasks) · [协作与交接](#coordination) · [公共契约](#contracts) · [数据库与初始化](#database) · [业务验收](#domains) · [测试与交付](#release) · [101 条路由](#routes)
 
@@ -19,7 +19,7 @@
 | 异步任务 | **Asynq + Redis** 承担调度执行与通用邮件队列，PostgreSQL 保存任务定义、执行身份、租约和投递记录。保持业务行为，无须读写 BullMQ 内部格式，也无须常驻 Node 服务。 |
 | 前端 | 兼容现有调用、Cookie、DTO、菜单和文件地址。前端页面重写、演示接口、额外业务功能不纳入后端范围。W1 单列源码联调准备。 |
 
-**现状**　[Go 入口](../server/cmd/api/main.go) 通过 [app](../server/internal/app/app.go) 装配发号器、密码、授权与审计、Redis 和邮件。业务处理器通过 [Routes](../server/internal/api/routes.go) 接入。[Goose 基线](../server/db/migrations/00001_baseline.sql) 在独立库建成 25 张表，sqlc 直接读取迁移目录。[Compose](../deploy/compose.yaml) 包含 API、PostgreSQL、Redis 和按需执行的迁移、初始化、节点管理命令。[Worker](../server/cmd/worker/main.go) 可独立消费邮件，定时任务执行留给 T3。[路由装配](../server/internal/app/http.go)已接入 58 条目标路由，均通过真实 API 请求验证。`GET /api/health/liveness` 检查存活，`GET /api/health` 和 `GET /api/health/readiness` 检查 PostgreSQL、Redis 和发号器。清单外的 `GET /api/ready` 仍单独检查 PostgreSQL，超时 2 秒。
+**现状**　[Go 入口](../server/cmd/api/main.go) 通过 [app](../server/internal/app/app.go) 装配发号器、密码、授权与审计、Redis 和邮件。业务处理器通过 [Routes](../server/internal/api/routes.go) 接入。[Goose 基线](../server/db/migrations/00001_baseline.sql) 在独立库建成 25 张表，sqlc 直接读取迁移目录。[Compose](../deploy/compose.yaml) 包含 API、Worker、PostgreSQL、Redis、迁移、授权、初始化及节点管理命令。[Worker](../server/cmd/worker/main.go) 独立执行调度任务，并在启用 SMTP 时消费邮件。[路由装配](../server/internal/app/http.go)已接入 101 条目标路由，均通过真实 API 请求验证。`GET /api/health/liveness` 检查存活，`GET /api/health` 和 `GET /api/health/readiness` 检查 PostgreSQL、Redis 和发号器。清单外的 `GET /api/ready` 仍单独检查 PostgreSQL，超时 2 秒。
 
 ### 证据与核对顺序
 
@@ -48,23 +48,23 @@
 | A0 | 完成 | 主 Agent / accessview · 12-16 | B5、B6 | 0 | `internal/modules/iam/account`、`internal/modules/iam/accessview`。账户读写、注册开关复核、凭据更新、会话撤销、用户权限和菜单树查询，供多个模块共用。 |
 | A1 | 完成 | auth · 12-16 | A0、B2、B3 | 8 | `internal/modules/iam/auth`。注册双路径、登录、刷新、退出、个人资料与改密，提供真实 Bearer 中间件，验证并发刷新。 |
 | H1 | 完成 | 主 Agent · 12-16 | B2、B3、B4、A1 | 5 | `internal/platform/health`、`internal/modules/home`。根路由、4 个健康接口、额外保留 Go 的 `/api/ready`。依赖失败时存活与就绪可区分。 |
-| A2 | 可领 | — | A0、B2 | 9 | `internal/modules/iam/users`、`internal/modules/iam/online`。用户管理、在线分页、踢下线，测授权范围、会话撤销和旧地址 410。 |
+| A2 | 完成 | identity · 12-18 | A0、B2 | 9 | `internal/modules/iam/users`、`internal/modules/iam/online`。用户管理、在线分页、踢下线，测授权范围、会话撤销和旧地址 410。 |
 | M1 | 完成 | mail / mailtests · 12-15 | B2、B3 | 0 | `internal/platform/mail`。SMTP 直发、通用队列、逐收件人进度与重试。用本地假 SMTP 验证部分成功。 |
-| A3 | 可领 | — | A0、B2、B3、M1 | 2 | `internal/modules/iam/passwordreset`。发码、原子消费、重置和会话撤销，验证账号隐私及限额。 |
+| A3 | 完成 | identity · 12-18 | A0、B2、B3、M1 | 2 | `internal/modules/iam/passwordreset`。发码、原子消费、重置和会话撤销，验证账号隐私及限额。 |
 | R1 | 完成 | identity · 12-16 | B2、B6 | 12 | `internal/modules/iam/role`、`internal/modules/iam/permission`。角色、权限定义和授权事务，验证管理范围、系统角色与菜单祖先。 |
-| R2 | 可领 | — | A0、B2 | 6 | `internal/modules/iam/menu`。用户树、管理树、菜单增删改查与并发防环。复用 A0 的用户菜单投影。 |
+| R2 | 完成 | admin · 12-18 | A0、B2 | 6 | `internal/modules/iam/menu`。用户树、管理树、菜单增删改查与并发防环。复用 A0 的用户菜单投影。 |
 | R3 | 完成 | identity · 12-16 | B2、B6 | 11 | `internal/modules/organization/department`、`internal/modules/organization/position`。部门树及平铺、岗位、引用删除与并发防环。 |
 | C1 | 完成 | settings · 12-16 | B2、B6 | 16 | `internal/modules/system/dictionary`、`internal/modules/system/sysconfig`。字典类型和项、配置读写、保留键、注册开关并发切换。 |
-| C2 | 可领 | — | B2、B6 | 5 | `internal/modules/system/notice`。公告分页、创建人、更新、删除和普通操作审计。 |
+| C2 | 完成 | admin · 12-18 | B2、B6 | 5 | `internal/modules/system/notice`。公告分页、创建人、更新、删除和普通操作审计。 |
 | L1 | 完成 | audit · 12-16 | B2、B6 | 6 | `internal/modules/audit`。两类日志查询、单删和过期清理，提供按批清理接口给调度。安全审计不可删除。 |
-| F1 | 可领 | — | B2、B6 | 8 | `internal/modules/files`、`internal/platform/filestore`。上传准入、续传、合并、私有下载、分页、删除与回收。 |
+| F1 | 完成 | 主 Agent · 12-18 | B2、B6 | 8 | `internal/modules/files`、`internal/platform/filestore`。上传准入、续传、合并、私有下载、分页、删除与回收。 |
 | T0 | 完成 | 主 Agent · 12-15 | B1、B4 | 0 | `internal/modules/scheduler/core`。统一 Cron、时区、处理器元数据、执行键、任务快照、事务内 outbox 写入和锁接口。 |
-| T1 | 可领 | — | T0、B2、B6 | 9 | `internal/modules/scheduler/definition`。任务管理、预览、版本校验、手动触发、写入执行快照和 outbox。 |
-| T2 | 可领 | — | T0、B2、B6 | 4 | `internal/modules/scheduler/run`。历史查询清理、原子认领、租约心跳、结束、墓碑及恢复扫描。 |
-| T3 | 待依赖 | — | T1、T2、B3、H1、A0、L1 | 0 | `internal/modules/scheduler/worker`、`internal/modules/scheduler/handlers`。投递、调度、对账、4 个处理器、故障恢复，真实双 Worker 验证。 |
-| X1 | 待依赖 | — | H1、B7、A2、A3、R1、R2、R3、C1、C2、L1、F1、T3 | 0 | `server/test/contract`、`server/test/e2e`、`server/openapi`。逐条核对 101 条路由及 100 个 OpenAPI 操作，汇总跨域和故障测试。 |
-| X2 | 待依赖 | 主 Agent | X1 | 0 | 完成部署与恢复演练，核对 Make、配置样例、镜像、卷、运维文档和测试证据，签收后端。 |
-| W1 | 可选 | — | P0 | 0 | 仅需源码联调时恢复 `@workspace/shared`、工作区路径及锁文件。与后端任务分开验收，不影响 Go 服务独立构建。 |
+| T1 | 完成 | scheduler · 12-18 | T0、B2、B6 | 9 | `internal/modules/scheduler/definition`。任务管理、预览、版本校验、手动触发、写入执行快照和 outbox。 |
+| T2 | 完成 | scheduler · 12-18 | T0、B2、B6 | 4 | `internal/modules/scheduler/run`。历史查询清理、原子认领、租约心跳、结束、墓碑及恢复扫描。 |
+| T3 | 完成 | dispatch / handlers · 12-19 | T1、T2、B3、H1、A0、L1 | 0 | `internal/modules/scheduler/worker`、`internal/modules/scheduler/handlers`。投递、调度、对账、4 个处理器、故障恢复，真实双 Worker 验证。 |
+| X1 | 完成 | contracts / 主 Agent · 12-19 | H1、B7、A2、A3、R1、R2、R3、C1、C2、L1、F1、T3 | 0 | `server/test/contract`、`server/test/e2e`、`server/openapi`。逐条核对 101 条路由及 100 个 OpenAPI 操作，汇总跨域和故障测试。 |
+| X2 | 完成 | 主 Agent · 12-19 | X1 | 0 | 完成部署与恢复演练，核对 Make、配置样例、镜像、卷、运维文档和测试证据，签收后端。 |
+| W1 | 完成 | 主 Agent / webreview · 12-19 | P0 | 0 | [前端联调与浏览器验收](progress/W1.md)。使用本地契约、锁文件和真实 Go 服务。独立命令 `make test-browser` 不影响 Go 服务构建。 |
 
 ### 推荐分批方式
 
@@ -76,8 +76,8 @@
 | 2 | B4 → B6 | B5 → B7 | M1 → T0 | 表结构、双读密码、发号、初始化和安全事务可复用 |
 | 3 | A0 → A1 → H1 | R1 → R3 | C1 → L1 | 在真实依赖上用初始管理员完成首条登录闭环 |
 | [第四批前专项](progress/pre-batch4.md) | 请求追踪 | 审计与接口兼容 | Cron 解析与预览 | 先验收长请求停机与调度，再复测其余兼容性和 58 条已接入路由 |
-| 4 | A2 → A3 | R2 → C2 → F1 | T1 → T2 | 业务路由接入、授权负例及手动任务入库可验 |
-| 5 | 身份与 RBAC 回归 | 文件与审计回归，必要时 W1 | T3 | 合并 X1，执行真实任务与异常恢复，再完成 X2 |
+| [4](progress/batch4.md) | A2 → A3 | R2 → C2 | T1 → T2 | 主 Agent 实现 F1，验收全部业务路由、授权负例和手动任务入库 |
+| [5](progress/batch5.md) | 身份与 RBAC 回归 | 文件与审计回归，必要时 W1 | T3 | 合并 X1，执行真实任务与异常恢复，再完成 X2 |
 
 A2、R1 等模块可以用测试注入的主体做包内测试。只在真实鉴权、限流和审计接入后签收 HTTP 行为。不同工作槽可交换完整任务，不能同时写同一包。
 
@@ -90,11 +90,11 @@ A2、R1 等模块可以用测试注入的主体做包内测试。只在真实鉴
 | --- | --- |
 | `internal/app/`、`internal/api/` | 进程装配、路由注册与公共中间件 |
 | `internal/db/`、`internal/seed/`、`internal/testutil/` | sqlc 生成代码、初始化实现与测试辅助 |
-| `internal/modules/iam/` | `auth`、`account`、`accessview`、`role`、`permission`，以及第四批的 `users`、`menu`、`online`、`passwordreset` |
+| `internal/modules/iam/` | `auth`、`account`、`accessview`、`role`、`permission`、`users`、`menu`、`online`、`passwordreset` |
 | `internal/modules/organization/` | `department`、`position` |
-| `internal/modules/system/` | `dictionary`、`sysconfig`，以及第四批的 `notice` |
-| `internal/modules/` | 独立业务模块 `audit`、`home`、`scheduler`，以及第四批的 `files` |
-| `internal/platform/` | `config`、`store`、`cache`、`logging`、`jobqueue`、`mail`、`snowflake`、`health`，以及第四批的 `filestore` |
+| `internal/modules/system/` | `dictionary`、`sysconfig`、`notice` |
+| `internal/modules/` | 独立业务模块 `audit`、`home`、`scheduler`、`files` |
+| `internal/platform/` | `config`、`store`、`cache`、`logging`、`jobqueue`、`mail`、`snowflake`、`health`、`filestore` |
 | `internal/shared/` | `httpx`、`adminform`、`security`、`identity`、`password`、`auditwrite` |
 
 **2026-12-18 目录整理验收**　将 26 个目录归入 `modules/`、`platform/` 和 `shared/`，保留包名与业务逻辑。`make check`、`make test-contract` 和 `make test-integration` 均通过。全量竞态测试覆盖 32 个有测试的包，152 项顶层测试全部通过，无跳过。真实 API 进程验证了已接入的 58 条路由，契约检查未发现意外路由。任务进度仍为 17/27。
@@ -110,7 +110,7 @@ A2、R1 等模块可以用测试注入的主体做包内测试。只在真实鉴
 
 新增模块可参考[字典管理](../server/internal/modules/system/dictionary/)的完整分工。复用 `adminform.Register` 的简单增删改查可参考[岗位管理](../server/internal/modules/organization/position/)，直接使用公共处理器。
 
-**2026-12-18 模块文件整理验收**　已整理 12 个业务包，9 个提供 HTTP 接口的包均用 `routes.go` 注册路由。角色授权的两个处理器从内联函数提取到 [http.go](../server/internal/modules/iam/role/http.go)，核对了函数体、注册顺序和权限。重新执行 `make check`、`make test-contract` 和 `make test-integration` 均通过。全量竞态测试通过 32 个包的 152 项顶层测试，无跳过。真实进程覆盖现有 58 条路由，另有 43 条计划中的路由待开发。
+**2026-12-18 模块文件整理验收**　已整理 12 个业务包，9 个提供 HTTP 接口的包均用 `routes.go` 注册路由。角色授权的两个处理器从内联函数提取到 [http.go](../server/internal/modules/iam/role/http.go)，核对了函数体、注册顺序和权限。重新执行 `make check`、`make test-contract` 和 `make test-integration` 均通过。全量竞态测试通过 32 个包的 152 项顶层测试，无跳过。真实进程覆盖现有 58 条路由，当时另有 43 条路由待开发。
 
 ### 文件归属
 
@@ -207,7 +207,7 @@ A2、R1 等模块可以用测试注入的主体做包内测试。只在真实鉴
 - **会话**　Access JWT 仅允许 HS256，校验 `sub/sid/jti/type=access` 和有效期。默认 15 分钟。刷新令牌为 32 字节随机值，库中仅存 HMAC-SHA256 摘要。登录和刷新 JSON 仅返回 `accessToken`。`refreshToken` Cookie 采用 HttpOnly、SameSite=Lax、生产 Secure、Path 为 `/{API_PREFIX}/auth`。`rememberMe` 默认 true，关闭时改用浏览器会话 Cookie。刷新默认 7 天，按登录时快照区分 fixed 与 sliding，支持单点登录撤旧会话。
 - **竞态**　并发刷新同一 Cookie 只能一次成功，旧令牌重放时撤销及审计必须先提交再返回 401，刚取得的令牌随后也失效。刷新失败清 Cookie。退出支持 Cookie 和签名 Bearer 回退，重复退出仍清 Cookie。改密、重置、禁用和用户软删除均撤销该用户所有会话。踢下线按 sessionId 只撤目标设备。
 - **授权**　`N/src/modules/identity/auth/auth.service.ts` 的 `validateAccessToken` 用同一 PostgreSQL 查询核对会话、账号和启用角色、权限。已提交撤销或撤权后，下一请求立即得到 401 或 403。事务遵循 `security-transaction.ts` 的锁顺序，即策略锁、用户 ID 升序、会话 ID 升序。敏感写入在锁内重新验证主体、权限和目标范围。安全审计写失败必须使敏感变更回滚。
-- **账户管理**　`GET /auth/me` 默认只有资料，`includeAccess=true` 才附角色、权限和菜单。用户及角色列表和详情按当前主体给 `allowedActions`。保护最后一个启用的系统管理员，禁止用管理员重置接口给自己改密。在线列表只含仍有效的设备会话，旧列表授权后返回 410。
+- **账户管理**　`GET /auth/me` 默认只有资料，`includeAccess=true` 才附角色、权限和菜单。用户及角色列表和详情按当前主体给 `allowedActions`。禁止禁用或删除自己，保护最后一个启用的系统管理员，禁止用管理员重置接口给自己改密。在线列表只含仍有效的设备会话，旧列表授权后返回 410。
 - **找回密码**　对照 `password-reset.service.ts`。发码和重置分别每分钟限 10、30 次。六位码 10 分钟有效，重发间隔 60 秒，每小时最多 5 次，错误 5 次失效。Redis 原子签发和单次消费，摘要绑定账号、邮箱与当前密码摘要。未知和停用账号与正常账号的公开响应一致。SMTP 未启用时发码返回 503，Redis 挑战不可用返回 503。投递错误与延迟不暴露给请求方。
 
 ### R1–R3、C1–C2、L1　后台管理
@@ -258,31 +258,33 @@ A2、R1 等模块可以用测试注入的主体做包内测试。只在真实鉴
 <a id="release"></a>
 ## 7. 测试与交付
 
-### 现有命令和待新增命令
+### 验收命令
 
-前两批已提供以下命令。在项目根目录执行，数据库命令和集成测试请先按 [README](../README.md) 配置独立环境。
+在项目根目录执行，数据库命令和集成测试请先按 [README](../README.md) 配置独立环境。
 
 ```sh
 make check
 make test-race
 make test-integration
 make test-contract
+make test-web-contract
+make test-e2e
 make build
 ```
 
-数据库命令包括 `make db-status`、`make db-migrate` 和 `make db-seed`。`make worker` 启动邮件消费者，`make snowflake-status` 供运维检查节点。两项清理任务由 `make register-auth-session-cleanup` 和 `make register-log-cleanup` 按需注册。`make check` 覆盖 Go 测试、vet、sqlc vet 和 diff。外部依赖场景由 `make test-integration` 显式启用，该目标在 `server/` 执行 `go test -race -count=1 -v ./...`，覆盖整个 Go 模块。契约测试检查 [CSV 清单](../server/test/contract/routes.csv) 和 Gin 注册表，迁移期间报告缺项，最终以 `GO_WEB_CONTRACT_STRICT=1 make test-contract` 禁止缺项。X1 再增加 `make test-e2e`。
+数据库命令包括 `make db-status`、`make db-migrate` 和 `make db-seed`。`make worker` 启动调度和可选邮件消费者，`make snowflake-status` 供运维检查节点。两项清理任务由 `make register-auth-session-cleanup` 和 `make register-log-cleanup` 按需注册。`make check` 覆盖 Go 测试、vet、sqlc vet 和 diff。外部依赖场景由 `make test-integration` 显式启用，该目标在 `server/` 执行 `go test -race -count=1 -v ./...`，覆盖整个 Go 模块。契约测试检查 [CSV 清单](../server/test/contract/routes.csv) 和 Gin 注册表，第四批起默认拒绝任何缺失和意外路由。`make test-e2e` 单独运行进程验收，`make test-web-contract` 使用本地前端依赖验证服务、Zod 和文档一致性。
 
 优先复用已运行的本地 PostgreSQL、Redis 服务。测试为 Go 项目分配独立测试库、Redis 键空间及测试队列、临时文件目录和假 SMTP。测试启动前核验目标库名和环境，禁止对 Nest 库或共享 Redis 做重置。多 Agent 共享测试环境时按任务隔离数据、队列、节点编号和端口。测试期间保持服务运行，最终只关闭本轮自行启动的资源。
 
 ### 验收清单
 
-- [ ] **数据库**　新库执行迁移和初始化两次，核对 25 表、关键约束、最小权限、管理员登录和持久化发号。参考 `N/src/database/*integration.spec.ts`、`N/test/snowflake-node.integration.ts`。
-- [ ] **逐接口验证**　按附录的任务、方法、路径、权限、请求、状态、响应建立用例。比较实际 Gin 路由集合与清单。对每个受保护端点测匿名，每个权限端点测缺权限，每组写接口测无效输入和持久化结果。对齐时间、ID 或令牌等动态值的类型和关系，不能直接忽略字段。测试 `POST /api/auth/signin` 仍为 404。
-- [ ] **跨域回归**　覆盖 `N/test/e2e/` 的 auth、user、password-reset、online-user、security-repair、health、file-privacy、file-pagination、auth-retention-task。使用独立固定样例，按需在隔离环境对照 Nest 响应。原 Jest 测试可能直接访问 Nest 容器或数据库，需移植断言，不能仅替换 base URL。
-- [ ] **并发与故障**　对照 `N/src/modules/system/tree-concurrency.integration.spec.ts`、`N/src/modules/system/scheduled-task/scheduled-task.reliability.integration.spec.ts`、`N/src/modules/content/file/file-lock-loss.integration.spec.ts` 和 `P/nest-mail/src/mail.integration.spec.ts`。执行竞态测试、并发刷新、权限变更、上传中断、队列断连重投、数据库超时与恢复。确认大列表有界分页，上传不会整文件读入内存。
-- [ ] **前端契约**　核对 [现有服务目录](../web/src/api/services/) 的登录、静默刷新、动态菜单、角色分配、私有头像、在线分页、配置与手动任务。`/user/tokenExpired` 属于前端演示，不增加后端接口。W1 需另行处理 `web/package.json` 的 `workspace:*`、`web/tsconfig.json` 的旧相对路径、锁文件及 `web/Dockerfile` 的旧目录布局。源码构建若未恢复，单列浏览器验收缺口，后端契约测试照常执行。
-- [ ] **部署**　X2 更新 API 和 Worker 镜像、Redis 持久化、文件卷、一次性迁移与初始化、独立 Snowflake 节点、时区数据、TLS 根证书和健康检查。按「依赖就绪 → 迁移 → 条件初始化 → API 与 Worker」启动。演练重启、备份恢复、停机及兼容版本回退，验证文件、排队任务和会话状态。按[雪花 ID 方案](snowflake-plan.md)演练主库切换，确认旧主库已隔离、节点预留上限未倒退。
-- [ ] **签收**　主 Agent 留存命令、环境、通过及跳过项、接口差异和未解决问题。101 条路由均有验证证据，权限和状态码匹配，4 个处理器可运行，所有必选任务完成后才能标记后端迁移完成。
+- [x] **数据库**　新库执行迁移和初始化两次，核对 25 表、关键约束、最小权限、管理员登录和持久化发号。参考 `N/src/database/*integration.spec.ts`、`N/test/snowflake-node.integration.ts`。
+- [x] **逐接口验证**　按附录的任务、方法、路径、权限、请求、状态、响应建立用例。比较实际 Gin 路由集合与清单。对每个受保护端点测匿名，每个权限端点测缺权限，每组写接口测无效输入和持久化结果。对齐时间、ID 或令牌等动态值的类型和关系，不能直接忽略字段。测试 `POST /api/auth/signin` 仍为 404。
+- [x] **跨域回归**　覆盖 `N/test/e2e/` 的 auth、user、password-reset、online-user、security-repair、health、file-privacy、file-pagination、auth-retention-task。使用独立固定样例，按需在隔离环境对照 Nest 响应。原 Jest 测试可能直接访问 Nest 容器或数据库，需移植断言，不能仅替换 base URL。
+- [x] **并发与故障**　对照 `N/src/modules/system/tree-concurrency.integration.spec.ts`、`N/src/modules/system/scheduled-task/scheduled-task.reliability.integration.spec.ts`、`N/src/modules/content/file/file-lock-loss.integration.spec.ts` 和 `P/nest-mail/src/mail.integration.spec.ts`。执行竞态测试、并发刷新、权限变更、上传中断、队列断连重投、数据库超时与恢复。确认大列表有界分页，上传不会整文件读入内存。
+- [x] **前端契约**　核对 [现有服务目录](../web/src/api/services/) 的登录、静默刷新、动态菜单、角色分配、私有头像、在线分页、配置与手动任务。`/user/tokenExpired` 属于前端演示，不增加后端接口。已验证本地契约、服务映射与 TypeScript 类型。[W1](progress/W1.md) 已独立通过浏览器业务验收。
+- [x] **部署**　X2 更新 API 和 Worker 镜像、Redis 持久化、文件卷、一次性迁移与初始化、独立 Snowflake 节点、时区数据、TLS 根证书和健康检查。按「依赖就绪 → 迁移 → 条件初始化 → API 与 Worker」启动。演练重启、备份恢复、停机及兼容版本回退，验证文件、排队任务和会话状态。按[雪花 ID 方案](snowflake-plan.md)演练主库切换，确认旧主库已隔离、节点预留上限未倒退。
+- [x] **签收**　主 Agent 留存命令、环境、通过及跳过项、接口差异和未解决问题。101 条路由均有验证证据，权限和状态码匹配，4 个处理器可运行，所有必选任务完成后才能标记后端迁移完成。
 
 <a id="routes"></a>
 ## 附录　101 条 HTTP 路由与任务对应表

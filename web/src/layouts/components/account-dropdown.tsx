@@ -4,6 +4,8 @@ import userService from "@/api/services/userService";
 import { clearClientSession } from "@/auth/session";
 import { useLoginStateContext } from "@/pages/sys/login/providers/login-provider";
 import { useRouter } from "@/routes/hooks";
+import { useFilteredNavData } from "@/layouts/dashboard/nav/nav-data";
+import { flattenTrees } from "@/utils/tree";
 import { useUserInfo } from "@/store/userStore";
 import { Button } from "@/ui/button";
 import { PrivateAvatar } from "@/components/upload/private-avatar";
@@ -23,6 +25,8 @@ export default function AccountDropdown() {
 	const { username, nickname, email, avatar } = useUserInfo();
 	const { backToLogin } = useLoginStateContext();
 	const { t } = useTranslation();
+	const pages = useFilteredNavData().flatMap(({ items }) => flattenTrees(items));
+	const canOpen = (path: string) => pages.some((item) => item.path === path && !item.disabled && !item.hidden);
 	const logout = async () => {
 		try {
 			await userService.logout();
@@ -38,7 +42,7 @@ export default function AccountDropdown() {
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
-				<Button variant="ghost" size="icon" className="rounded-full">
+				<Button variant="ghost" size="icon" className="rounded-full" aria-label={t("sys.login.accountMenu")}>
 					<PrivateAvatar className="h-6 w-6 rounded-full" source={avatar} name={username} />
 				</Button>
 			</DropdownMenuTrigger>
@@ -56,12 +60,16 @@ export default function AccountDropdown() {
 						{t("sys.docs")}
 					</NavLink>
 				</DropdownMenuItem>
-				<DropdownMenuItem asChild>
-					<NavLink to="/management/user/profile">{t("sys.nav.user.profile")}</NavLink>
-				</DropdownMenuItem>
-				<DropdownMenuItem asChild>
-					<NavLink to="/management/user/account">{t("sys.nav.user.account")}</NavLink>
-				</DropdownMenuItem>
+				{canOpen("/management/user/profile") && (
+					<DropdownMenuItem asChild>
+						<NavLink to="/management/user/profile">{t("sys.nav.user.profile")}</NavLink>
+					</DropdownMenuItem>
+				)}
+				{canOpen("/management/user/account") && (
+					<DropdownMenuItem asChild>
+						<NavLink to="/management/user/account">{t("sys.nav.user.account")}</NavLink>
+					</DropdownMenuItem>
+				)}
 				<DropdownMenuSeparator />
 				<DropdownMenuItem className="font-bold text-warning" onClick={() => void logout()}>
 					{t("sys.login.logout")}

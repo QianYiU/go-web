@@ -21,34 +21,41 @@ func (p *UpdateProfileInput) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
 		return errors.New("invalid profile")
 	}
+	out, err := DecodeProfileFields(fields)
+	if err == nil {
+		*p = out
+	}
+	return err
+}
+
+func DecodeProfileFields(fields adminform.Object) (UpdateProfileInput, error) {
 	var out UpdateProfileInput
 	text := map[string]**string{"email": &out.Email, "username": &out.Username, "nickname": &out.Nickname, "phone": &out.Phone, "avatar": &out.Avatar}
 	for key := range fields {
 		if key == "gender" {
 			gender, err := fields.Int(key, 0, 2)
 			if err != nil {
-				return err
+				return UpdateProfileInput{}, err
 			}
 			out.Gender = gender
 			continue
 		}
 		dst, ok := text[key]
 		if !ok {
-			return errors.New("invalid profile field")
+			return UpdateProfileInput{}, adminform.Invalid(key, "Unknown field")
 		}
 		v, err := fields.String(key)
 		if err != nil {
-			return err
+			return UpdateProfileInput{}, err
 		}
 		if key == "username" || *v != "" {
 			*dst = v
 		}
 	}
-	*p = out
-	return nil
+	return out, nil
 }
 
-func (in UpdateProfileInput) apply(u db.User) (db.AccountUpdateProfileParams, error) {
+func (in UpdateProfileInput) Apply(u db.User) (db.AccountUpdateProfileParams, error) {
 	p := db.AccountUpdateProfileParams{ID: u.ID, Email: u.Email, Username: u.Username, Nickname: u.Nickname, Phone: u.Phone, Avatar: u.Avatar, Gender: u.Gender}
 	if in.Email != nil && *in.Email != "" {
 		email, ok := identity.NormalizeEmail(*in.Email)

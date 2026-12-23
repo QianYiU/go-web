@@ -327,53 +327,57 @@ export default function UserPage() {
 									)}
 								/>
 							)}
-							<FormField
-								control={form.control}
-								name="nickname"
-								render={({ field }) => (
-									<FormItem>
-										<FormLabel>Nickname</FormLabel>
-										<FormControl>
-											<Input {...field} />
-										</FormControl>
-									</FormItem>
-								)}
-							/>
-							<FormField
-								control={form.control}
-								name="phone"
-								render={({ field }) => (
-									<FormItem>
-										<FormLabel>Phone</FormLabel>
-										<FormControl>
-											<Input {...field} />
-										</FormControl>
-									</FormItem>
-								)}
-							/>
-							<FormField
-								control={form.control}
-								name="status"
-								render={({ field }) => (
-									<FormItem>
-										<FormLabel>Status</FormLabel>
-										<FormControl>
-											<RadioGroup onValueChange={(v) => field.onChange(Number(v))} value={String(field.value)}>
-												<div className="flex items-center gap-4">
-													<div className="flex items-center space-x-1">
-														<RadioGroupItem value={String(BasicStatus.ENABLE)} id="u-s-1" />
-														<Label htmlFor="u-s-1">Enable</Label>
-													</div>
-													<div className="flex items-center space-x-1">
-														<RadioGroupItem value={String(BasicStatus.DISABLE)} id="u-s-2" />
-														<Label htmlFor="u-s-2">Disable</Label>
-													</div>
-												</div>
-											</RadioGroup>
-										</FormControl>
-									</FormItem>
-								)}
-							/>
+							{editingId && (
+								<>
+									<FormField
+										control={form.control}
+										name="nickname"
+										render={({ field }) => (
+											<FormItem>
+												<FormLabel>Nickname</FormLabel>
+												<FormControl>
+													<Input {...field} />
+												</FormControl>
+											</FormItem>
+										)}
+									/>
+									<FormField
+										control={form.control}
+										name="phone"
+										render={({ field }) => (
+											<FormItem>
+												<FormLabel>Phone</FormLabel>
+												<FormControl>
+													<Input {...field} />
+												</FormControl>
+											</FormItem>
+										)}
+									/>
+									<FormField
+										control={form.control}
+										name="status"
+										render={({ field }) => (
+											<FormItem>
+												<FormLabel>Status</FormLabel>
+												<FormControl>
+													<RadioGroup onValueChange={(v) => field.onChange(Number(v))} value={String(field.value)}>
+														<div className="flex items-center gap-4">
+															<div className="flex items-center space-x-1">
+																<RadioGroupItem value={String(BasicStatus.ENABLE)} id="u-s-1" />
+																<Label htmlFor="u-s-1">Enable</Label>
+															</div>
+															<div className="flex items-center space-x-1">
+																<RadioGroupItem value={String(BasicStatus.DISABLE)} id="u-s-2" />
+																<Label htmlFor="u-s-2">Disable</Label>
+															</div>
+														</div>
+													</RadioGroup>
+												</FormControl>
+											</FormItem>
+										)}
+									/>
+								</>
+							)}
 							<DialogFooter>
 								<Button variant="outline" type="button" onClick={closeModal}>
 									Cancel

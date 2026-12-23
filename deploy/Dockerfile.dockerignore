@@ -6,3 +6,4 @@ bin
 logs
 tmp
 *.test
+uploads

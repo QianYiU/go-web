@@ -25,6 +25,9 @@
 		},
 		"docs": "Document",
 		"login": {
+			"accountMenu": "Account menu",
+			"passwordUpdated": "Password updated. Please sign in again.",
+			"noPages": "No pages have been assigned to your account. Contact your administrator for access.",
 			"accountPlaceholder": "Please input username",
 			"backSignIn": "Back sign in",
 			"confirmPassword": "Confirm Password",

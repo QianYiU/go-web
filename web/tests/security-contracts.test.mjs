@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { roleAccessSchema } from "../src/types/contracts/access.ts";
+import { roleAccessSchema, updateMenuSchema } from "../src/types/contracts/access.ts";
 import {
 	changePasswordSchema,
 	createUserSchema,
@@ -11,7 +11,7 @@ import {
 	updateUserSchema,
 } from "../src/types/contracts/account.ts";
 import { normalizeAccountEmail, nullableSnowflakeIdSchema, snowflakeIdSchema } from "../src/types/contracts/common.ts";
-import { createDepartmentSchema } from "../src/types/contracts/organization.ts";
+import { createDepartmentSchema, updateDepartmentSchema } from "../src/types/contracts/organization.ts";
 import { scheduledTaskRunListQuerySchema } from "../src/types/contracts/scheduled-task.ts";
 import { createSysConfigSchema, updateSysConfigSchema } from "../src/types/contracts/settings.ts";
 
@@ -64,6 +64,16 @@ test("Snowflake inputs accept only bounded positive decimal string IDs", () => {
 	}
 	assert.equal(nullableSnowflakeIdSchema.parse(null), null);
 	assert.equal(nullableSnowflakeIdSchema.parse(""), undefined);
+});
+
+test("tree updates distinguish removing the parent from leaving it unchanged", () => {
+	for (const schema of [updateMenuSchema, updateDepartmentSchema]) {
+		const transmittedParent = (input) => JSON.parse(JSON.stringify(schema.parse(input))).parentId;
+		assert.equal(transmittedParent({}), undefined);
+		assert.equal(transmittedParent({ parentId: "" }), undefined);
+		assert.equal(transmittedParent({ parentId: null }), null);
+		assert.equal(transmittedParent({ parentId: "9223372036854775807" }), "9223372036854775807");
+	}
 });
 
 test("old passwords share login validation without applying new-password policy", () => {

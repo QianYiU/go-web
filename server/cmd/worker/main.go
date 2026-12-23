@@ -24,11 +24,6 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
-	// Mail is the only registered consumer until T3 adds scheduled tasks.
-	if !cfg.SMTP.Enabled {
-		slog.Info("SMTP disabled, no active consumers")
-		return nil
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	a, err := app.Open(ctx, cfg)
@@ -36,6 +31,6 @@ func run() (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, a.Close()) }()
-	slog.Info("starting mail worker")
-	return a.RunMail(ctx)
+	slog.Info("starting worker", "mail", cfg.SMTP.Enabled)
+	return a.RunWorker(ctx, cfg)
 }

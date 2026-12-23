@@ -22,7 +22,7 @@ import { Textarea } from "@/ui/textarea";
 import { sharedZodResolver } from "@/utils/shared-zod-resolver";
 
 type DeptFormValues = {
-	parentId?: string;
+	parentId?: string | null;
 	name: string;
 	code: string;
 	leader: string;
@@ -73,9 +73,9 @@ export default function DepartmentPage() {
 	const closeModal = () => { setModalOpen(false); form.reset({ ...DEFAULT_FORM }); };
 
 	const onSubmit = (values: DeptFormValues) => {
-		const payload = { ...values, order: Number(values.order), parentId: values.parentId || undefined };
+		const payload = { ...values, order: Number(values.order) };
 		if (editingId) updateMutation.mutate({ id: editingId, ...payload });
-		else createMutation.mutate(payload);
+		else createMutation.mutate({ ...payload, parentId: values.parentId ?? undefined });
 	};
 
 	const columns: ColumnsType<any> = [
@@ -94,7 +94,7 @@ export default function DepartmentPage() {
 			render: (_, record) => (
 				<div className="flex w-full justify-center text-gray-500">
 					<Button variant="ghost" size="icon" onClick={() => openCreate(record.id)}><Icon icon="gridicons:add-outline" size={18} /></Button>
-					<Button variant="ghost" size="icon" onClick={() => openEdit(record)}><Icon icon="solar:pen-bold-duotone" size={18} /></Button>
+					<Button variant="ghost" size="icon" aria-label="Edit department" onClick={() => openEdit(record)}><Icon icon="solar:pen-bold-duotone" size={18} /></Button>
 					<Popconfirm title="Delete this department?" onConfirm={() => deleteMutation.mutate(record.id)} okText="Yes" cancelText="No">
 						<Button variant="ghost" size="icon"><Icon icon="mingcute:delete-2-fill" size={18} className="text-error!" /></Button>
 					</Popconfirm>
@@ -122,7 +122,16 @@ export default function DepartmentPage() {
 						<form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3 max-h-[60vh] overflow-y-auto pr-2">
 							<FormField control={form.control} name="parentId" render={({ field }) => (
 								<FormItem><FormLabel>Parent</FormLabel><FormControl>
-									<TreeSelect className="w-full" allowClear treeDefaultExpandAll treeData={departments} fieldNames={{ label: "name", value: "id", children: "children" }} value={field.value} onChange={field.onChange} placeholder="Root" />
+									<TreeSelect
+										className="w-full"
+										allowClear
+										treeDefaultExpandAll
+										treeData={departments}
+										fieldNames={{ label: "name", value: "id", children: "children" }}
+										value={field.value ?? null}
+										onChange={(value) => field.onChange(value ?? null)}
+										placeholder="Root"
+									/>
 								</FormControl></FormItem>
 							)} />
 							<FormField control={form.control} name="name" render={({ field }) => (<FormItem><FormLabel>Name</FormLabel><FormControl><Input {...field} /></FormControl></FormItem>)} />

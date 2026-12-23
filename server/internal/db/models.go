@@ -252,6 +252,7 @@ type ScheduledTaskExecutionTombstone struct {
 	TaskID         pgtype.Int8        `json:"task_id"`
 	TerminalStatus string             `json:"terminal_status"`
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 }
 
 type ScheduledTaskOutbox struct {

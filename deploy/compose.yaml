@@ -1,8 +1,6 @@
 name: go-web
 
-x-go-build: &go-build
-  context: ../server
-  dockerfile: ../deploy/Dockerfile
+x-image: &image ${GO_WEB_IMAGE:-go-web-server:local}
 
 x-database: &database
   PGHOST: postgres
@@ -12,20 +10,58 @@ x-database: &database
   PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
   PGSSLMODE: disable
 
+x-runtime: &runtime
+  <<: *database
+  PGUSER: go_web_runtime
+  PGPASSWORD: ${RUNTIME_DB_PASSWORD:?Set RUNTIME_DB_PASSWORD in deploy/.env}
+  DATABASE_POOL_MAX: "${DATABASE_POOL_MAX:-20}"
+  DATABASE_STATEMENT_TIMEOUT_MS: "${DATABASE_STATEMENT_TIMEOUT_MS:-10000}"
+  SNOWFLAKE_DATACENTER_ID: "${SNOWFLAKE_DATACENTER_ID:-1}"
+
+x-consumer: &consumer
+  <<: *runtime
+  APP_ENV: "${APP_ENV:-development}"
+  LOG_LEVEL: "${LOG_LEVEL:-info}"
+  REDIS_ADDR: redis:6379
+  REDIS_DB: "${REDIS_DB:-0}"
+  ASYNQ_REDIS_DB: "${ASYNQ_REDIS_DB:-1}"
+  REDIS_PREFIX: "${REDIS_PREFIX:-go-web:compose}"
+  SMTP_ENABLED: "${SMTP_ENABLED:-false}"
+  SMTP_HOST: "${SMTP_HOST:-}"
+  SMTP_PORT: "${SMTP_PORT:-587}"
+  SMTP_SECURE: "${SMTP_SECURE:-false}"
+  SMTP_REQUIRE_TLS: "${SMTP_REQUIRE_TLS:-true}"
+  SMTP_USER: "${SMTP_USER:-}"
+  SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+  SMTP_FROM_EMAIL: "${SMTP_FROM_EMAIL:-}"
+  SMTP_FROM_NAME: "${SMTP_FROM_NAME:-YIU}"
+  SMTP_REPLY_TO: "${SMTP_REPLY_TO:-}"
+  SMTP_POOL: "${SMTP_POOL:-true}"
+  SMTP_MAX_CONNECTIONS: "${SMTP_MAX_CONNECTIONS:-5}"
+  SMTP_MAX_MESSAGES: "${SMTP_MAX_MESSAGES:-100}"
+  SMTP_CONNECTION_TIMEOUT_MS: "${SMTP_CONNECTION_TIMEOUT_MS:-10000}"
+  SMTP_GREETING_TIMEOUT_MS: "${SMTP_GREETING_TIMEOUT_MS:-10000}"
+  SMTP_SOCKET_TIMEOUT_MS: "${SMTP_SOCKET_TIMEOUT_MS:-20000}"
+  SMTP_VERIFY_ON_STARTUP: "${SMTP_VERIFY_ON_STARTUP:-false}"
+
 x-go-tool: &go-tool
   profiles: ["tools"]
-  build: *go-build
+  image: *image
   depends_on:
     postgres:
       condition: service_healthy
 
 services:
   api:
-    build: *go-build
+    image: *image
+    build:
+      context: ../server
+      dockerfile: ../deploy/Dockerfile
     stop_grace_period: 90s
     environment:
-      <<: *database
-      APP_ENV: "${APP_ENV:-development}"
+      <<: *consumer
+      SNOWFLAKE_WORKER_ID: "${API_NODE_ID:-1}"
+      SWAGGER_ENABLED: "${SWAGGER_ENABLED:-true}"
       PASSWORD_HASH_WRITE_MODE: "${PASSWORD_HASH_WRITE_MODE:-legacy}"
       JWT_SECRET: "${JWT_SECRET:-}"
       JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:-}"
@@ -34,33 +70,24 @@ services:
       REFRESH_TOKEN_EXPIRATION_MODE: "${REFRESH_TOKEN_EXPIRATION_MODE:-sliding}"
       LOGIN_SINGLE_SIGN_ON: "${LOGIN_SINGLE_SIGN_ON:-false}"
       HTTP_ADDR: :3100
-      REDIS_ADDR: redis:6379
-      REDIS_DB: "${REDIS_DB:-0}"
-      ASYNQ_REDIS_DB: "${ASYNQ_REDIS_DB:-1}"
-      REDIS_PREFIX: "${REDIS_PREFIX:-go-web:compose}"
-      SMTP_ENABLED: "${SMTP_ENABLED:-false}"
-      SMTP_HOST: "${SMTP_HOST:-}"
-      SMTP_PORT: "${SMTP_PORT:-587}"
-      SMTP_SECURE: "${SMTP_SECURE:-false}"
-      SMTP_REQUIRE_TLS: "${SMTP_REQUIRE_TLS:-true}"
-      SMTP_USER: "${SMTP_USER:-}"
-      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
-      SMTP_FROM_EMAIL: "${SMTP_FROM_EMAIL:-}"
-      SMTP_FROM_NAME: "${SMTP_FROM_NAME:-YIU}"
-      SMTP_REPLY_TO: "${SMTP_REPLY_TO:-}"
-      SMTP_POOL: "${SMTP_POOL:-true}"
-      SMTP_MAX_CONNECTIONS: "${SMTP_MAX_CONNECTIONS:-5}"
-      SMTP_MAX_MESSAGES: "${SMTP_MAX_MESSAGES:-100}"
-      SMTP_CONNECTION_TIMEOUT_MS: "${SMTP_CONNECTION_TIMEOUT_MS:-10000}"
-      SMTP_GREETING_TIMEOUT_MS: "${SMTP_GREETING_TIMEOUT_MS:-10000}"
-      SMTP_SOCKET_TIMEOUT_MS: "${SMTP_SOCKET_TIMEOUT_MS:-20000}"
-      SMTP_VERIFY_ON_STARTUP: "${SMTP_VERIFY_ON_STARTUP:-false}"
       CORS_ORIGINS: "${CORS_ORIGINS-*}"
       TRUST_PROXY_CIDRS: "${TRUST_PROXY_CIDRS:-}"
-      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      UPLOAD_DIR: /var/lib/go-web/uploads
+      UPLOAD_MAX_FILE_SIZE_BYTES: "${UPLOAD_MAX_FILE_SIZE_BYTES:-1073741824}"
+      UPLOAD_CHUNK_SIZE_BYTES: "${UPLOAD_CHUNK_SIZE_BYTES:-8388608}"
+      UPLOAD_MAX_ACTIVE_SESSIONS: "${UPLOAD_MAX_ACTIVE_SESSIONS:-10}"
+      UPLOAD_SESSION_TTL_SECONDS: "${UPLOAD_SESSION_TTL_SECONDS:-86400}"
+      UPLOAD_SIMPLE_MAX_BYTES: "${UPLOAD_SIMPLE_MAX_BYTES:-10485760}"
+      UPLOAD_CLEANUP_INTERVAL_MS: "${UPLOAD_CLEANUP_INTERVAL_MS:-900000}"
+      UPLOAD_MAX_CONCURRENT_REQUESTS: "${UPLOAD_MAX_CONCURRENT_REQUESTS:-4}"
+      UPLOAD_TEMP_DISK_RESERVE_BYTES: "${UPLOAD_TEMP_DISK_RESERVE_BYTES:-536870912}"
+      UPLOAD_RECEIVE_TIMEOUT_MS: "${UPLOAD_RECEIVE_TIMEOUT_MS:-300000}"
+      UPLOAD_TEMP_FILE_TTL_SECONDS: "${UPLOAD_TEMP_FILE_TTL_SECONDS:-3600}"
+    volumes:
+      - uploads:/var/lib/go-web/uploads
     ports:
-      - "127.0.0.1:3000:3100"
-    depends_on:
+      - "127.0.0.1:${API_PORT:-3000}:3100"
+    depends_on: &dependencies
       postgres:
         condition: service_healthy
       redis:
@@ -72,6 +99,32 @@ services:
       retries: 5
       start_period: 10s
     restart: unless-stopped
+
+  worker:
+    image: *image
+    entrypoint: ["/usr/local/bin/worker"]
+    stop_grace_period: 90s
+    environment:
+      <<: *consumer
+      SNOWFLAKE_WORKER_ID: "${WORKER_NODE_ID:-2}"
+      SCHEDULED_TASK_OUTBOX_RETENTION_DAYS: "${SCHEDULED_TASK_OUTBOX_RETENTION_DAYS:-30}"
+      WORKER_HEALTH_PORT: "3101"
+    depends_on: *dependencies
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3101/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  grants:
+    <<: *go-tool
+    image: postgres:18-alpine
+    entrypoint: ["psql", "-X", "-v", "ON_ERROR_STOP=1"]
+    environment:
+      <<: *database
+      RUNTIME_DB_PASSWORD: ${RUNTIME_DB_PASSWORD:?Set RUNTIME_DB_PASSWORD in deploy/.env}
 
   migrate:
     <<: *go-tool
@@ -85,7 +138,8 @@ services:
     <<: *go-tool
     entrypoint: ["/usr/local/bin/seed"]
     environment:
-      <<: *database
+      <<: *runtime
+      SNOWFLAKE_WORKER_ID: "${SEED_NODE_ID:-3}"
       APP_ENV: "${APP_ENV:-development}"
       PASSWORD_HASH_WRITE_MODE: "${PASSWORD_HASH_WRITE_MODE:-legacy}"
       SEED_SUPER_ADMIN_USERNAME: "${SEED_SUPER_ADMIN_USERNAME:-}"
@@ -127,5 +181,6 @@ services:
     restart: unless-stopped
 
 volumes:
+  uploads:
   postgres_data:
   redis_data:

@@ -17,6 +17,7 @@ import (
 	"go-web/server/internal/modules/system/sysconfig"
 	"go-web/server/internal/platform/cache"
 	"go-web/server/internal/platform/config"
+	"go-web/server/internal/platform/filestore"
 	"go-web/server/internal/platform/jobqueue"
 	"go-web/server/internal/platform/logging"
 	"go-web/server/internal/platform/mail"
@@ -40,9 +41,12 @@ type App struct {
 	Roles       *role.Service
 	Configs     *sysconfig.Service
 
-	pool  *pgxpool.Pool
-	smtp  *mail.SMTP
-	queue *jobqueue.Queue
+	uploads     *filestore.Store
+	stopUploads context.CancelFunc
+	uploadsDone chan struct{}
+	pool        *pgxpool.Pool
+	smtp        *mail.SMTP
+	queue       *jobqueue.Queue
 }
 
 func Load(process config.Process) (config.Config, error) {
@@ -153,6 +157,11 @@ func (a *App) RunMail(ctx context.Context) error {
 // Close drains pending deliveries before releasing the node and pool. Each
 // cleanup has its own deadline, independent of signal cancellation.
 func (a *App) Close() (err error) {
+	if a.stopUploads != nil {
+		a.stopUploads()
+		<-a.uploadsDone
+		err = errors.Join(err, a.uploads.Close())
+	}
 	if a.ResetSender != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		err = a.ResetSender.Shutdown(ctx)

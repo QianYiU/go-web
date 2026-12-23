@@ -11,6 +11,7 @@ import (
 	"go-web/server/internal/db"
 	"go-web/server/internal/shared/auditwrite"
 	"go-web/server/internal/shared/httpx"
+	"go-web/server/internal/shared/identity"
 	"go-web/server/internal/shared/password"
 	"go-web/server/internal/shared/security"
 )
@@ -131,7 +132,8 @@ func (s *Service) ResetFromEmail(ctx context.Context, original Credential, email
 		if err != nil {
 			return err
 		}
-		if user.Status != 1 || user.Email != email || user.PasswordHash != original.PasswordHash {
+		currentEmail, valid := identity.NormalizeEmail(user.Email)
+		if user.Status != 1 || !valid || currentEmail != email || user.PasswordHash != original.PasswordHash {
 			return nil
 		}
 		if err := reset(ctx, tx, user.ID, hash); err != nil {

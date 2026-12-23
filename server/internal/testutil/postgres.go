@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -68,4 +69,26 @@ func NewPostgres(t testing.TB) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	return pool
+}
+
+// PostgresDSN lets child processes connect only to the fixture's private
+// schema, never the test database's default search path.
+func PostgresDSN(t testing.TB, pool *pgxpool.Pool) string {
+	t.Helper()
+	dsn := os.Getenv("GO_WEB_TEST_DATABASE_URL")
+	schema := pool.Config().ConnConfig.RuntimeParams["search_path"]
+	if !strings.HasPrefix(schema, "go_test_") {
+		t.Fatal("missing test schema")
+	}
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			t.Fatal("invalid test URL")
+		}
+		q := u.Query()
+		q.Set("search_path", schema)
+		u.RawQuery = q.Encode()
+		return u.String()
+	}
+	return dsn + " search_path=" + schema
 }

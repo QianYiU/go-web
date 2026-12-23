@@ -80,8 +80,9 @@ type SessionLocks interface {
 // T2 implements these operations for T3. A missing lease is never permission
 // to finish a run. Both heartbeat and finish must fence on the claim token.
 type Claim struct {
-	Run   db.ScheduledTaskRun
-	Token uuid.UUID
+	Run       db.ScheduledTaskRun
+	Token     uuid.UUID
+	TimeoutMs int32
 }
 type Outcome struct {
 	Status                               string

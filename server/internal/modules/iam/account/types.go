@@ -39,7 +39,7 @@ type Profile struct {
 	UpdatedAt   string `json:"updatedAt"`
 }
 
-func profile(u db.User) Profile {
+func ProfileFromUser(u db.User) Profile {
 	const iso = "2006-01-02T15:04:05.000Z"
 	p := Profile{
 		ID: strconv.FormatInt(u.ID, 10), Email: u.Email, Username: u.Username, Nickname: u.Nickname.String,

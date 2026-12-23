@@ -22,7 +22,7 @@ func (s *Service) Profile(ctx context.Context, id int64) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
-	return profile(user), nil
+	return ProfileFromUser(user), nil
 }
 
 // WithAccess reads the profile and all role, permission and menu grants at
@@ -37,7 +37,7 @@ func (s *Service) WithAccess(ctx context.Context, id int64) (ProfileWithAccess, 
 		if err != nil {
 			return err
 		}
-		result.Profile = profile(user)
+		result.Profile = ProfileFromUser(user)
 		result.Relations, err = accessview.Load(ctx, q, id)
 		return err
 	})
@@ -61,15 +61,15 @@ func (s *Service) UpdateProfile(ctx context.Context, actor security.Actor, input
 		if err != nil {
 			return err
 		}
-		args, err := input.apply(user)
+		args, err := input.Apply(user)
 		if err != nil {
 			return err
 		}
 		user, err = q.AccountUpdateProfile(ctx, args)
 		if err != nil {
-			return identityConflict(err)
+			return IdentityConflict(err)
 		}
-		result.Profile = profile(user)
+		result.Profile = ProfileFromUser(user)
 		result.Relations, err = accessview.Load(ctx, q, current.ID)
 		if err != nil {
 			return err

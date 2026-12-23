@@ -22,11 +22,8 @@ import { sharedZodResolver } from "@/utils/shared-zod-resolver";
 
 const MENU_TYPE_MAP: Record<number, string> = { 0: "GROUP", 1: "CATALOGUE", 2: "MENU" };
 
-const getDialogPopupContainer = (triggerNode: HTMLElement) =>
-	triggerNode.closest<HTMLElement>('[data-slot="dialog-content"]') ?? document.body;
-
 type MenuFormValues = {
-	parentId?: string;
+	parentId?: string | null;
 	name: string;
 	code: string;
 	type: number;
@@ -94,9 +91,9 @@ export default function MenuPage() {
 	const closeModal = () => { setModalOpen(false); form.reset({ ...DEFAULT_FORM }); };
 
 	const onSubmit = (values: MenuFormValues) => {
-		const payload = { ...values, order: Number(values.order), type: Number(values.type), parentId: values.parentId || undefined };
+		const payload = { ...values, order: Number(values.order), type: Number(values.type) };
 		if (editingId) updateMutation.mutate({ id: editingId, ...payload });
-		else createMutation.mutate(payload);
+		else createMutation.mutate({ ...payload, parentId: values.parentId ?? undefined });
 	};
 
 	const columns: ColumnsType<any> = [
@@ -125,7 +122,7 @@ export default function MenuPage() {
 							<Icon icon="gridicons:add-outline" size={18} />
 						</Button>
 					)}
-					<Button variant="ghost" size="icon" onClick={() => openEdit(record)}>
+					<Button variant="ghost" size="icon" aria-label="Edit menu" onClick={() => openEdit(record)}>
 						<Icon icon="solar:pen-bold-duotone" size={18} />
 					</Button>
 					<Popconfirm title="Delete this menu?" onConfirm={() => deleteMutation.mutate(record.id)} okText="Yes" cancelText="No">
@@ -172,9 +169,10 @@ export default function MenuPage() {
 								<FormItem><FormLabel>Parent</FormLabel><FormControl>
 									<TreeSelect
 										className="w-full" allowClear treeDefaultExpandAll
-										getPopupContainer={getDialogPopupContainer}
 										treeData={menus} fieldNames={{ label: "name", value: "id", children: "children" }}
-										value={field.value} onChange={field.onChange} placeholder="Root"
+										value={field.value ?? null}
+										onChange={(value) => field.onChange(value ?? null)}
+										placeholder="Root"
 									/>
 								</FormControl></FormItem>
 							)} />

@@ -162,11 +162,22 @@ func TestPostgresPolicyRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `INSERT INTO users(id,email,username,password_hash) VALUES(5,'admin2@test','admin2','hash');
+		INSERT INTO user_roles(user_id,role_id) VALUES(5,3)`); err != nil {
+		t.Fatal(err)
+	}
 	wantStatus(t, p.Run(ctx, admin, "user:reset-password", Targets{UserIDs: []int64{3}}, blocked), 403)
+	wantStatus(t, p.Run(ctx, admin, "user:update", Targets{UserIDs: []int64{3}, RevokeAll: true, ProhibitSelf: true}, blocked), 403)
+	wantStatus(t, p.Run(ctx, admin, "user:delete", Targets{UserIDs: []int64{3}, RevokeAll: true, ProhibitSelf: true}, blocked), 403)
 	err = p.Run(ctx, admin, "user:update", Targets{UserIDs: []int64{3}}, func(tx pgx.Tx, current PolicyActor) (auditwrite.Event, error) {
-		return auditwrite.Event{}, AssertCanDisableUser(ctx, tx, 3)
+		if err := AssertCanDisableUser(ctx, tx, 3); err != nil {
+			return auditwrite.Event{}, err
+		}
+		return auditwrite.Event{Module: "users", Action: "update", TargetID: "3"}, nil
 	})
-	wantStatus(t, err, 403)
+	if err != nil {
+		t.Fatalf("another active administrator should remain disableable: %v", err)
+	}
 }
 
 func TestPostgresQueuedActor(t *testing.T) {

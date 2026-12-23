@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,31 +23,40 @@ type contractRoute struct {
 }
 
 type liveAPI struct {
-	t           *testing.T
-	client      http.Client
-	base, token string
-	cookie      *http.Cookie
-	routes      map[string]*contractRoute
+	t              *testing.T
+	client         http.Client
+	base, token    string
+	idempotencyKey string
+	cookie         *http.Cookie
+	routes         map[string]*contractRoute
 }
 
 func (a *liveAPI) call(key, param, body string, want int) any {
+	a.t.Helper()
+	return a.request(key, param, body, "application/json", want)
+}
+
+func (a *liveAPI) request(key, param, body, contentType string, want int) any {
 	a.t.Helper()
 	method, path, _ := strings.Cut(key, " ")
 	pattern, _, _ := strings.Cut(path, "?")
 	route := a.routes[method+" "+pattern]
 	if route == nil {
-		a.t.Fatalf("not a batch 3 route: %s", key)
+		a.t.Fatalf("unknown route: %s", key)
 	}
 	if want == 0 {
 		want = route.status
 	}
-	path = strings.NewReplacer(":id", param, ":typeId", param, ":key", param, ":code", param).Replace(path)
+	path = strings.NewReplacer(":id", param, ":typeId", param, ":key", param, ":code", param, ":sessionId", param, ":fileName", param).Replace(path)
 	req, err := http.NewRequestWithContext(a.t.Context(), method, a.base+path, strings.NewReader(body))
 	if err != nil {
 		a.t.Fatal(err)
 	}
 	if body != "" {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
+	}
+	if a.idempotencyKey != "" && pattern == "/scheduled-task/:id/run" {
+		req.Header.Set("Idempotency-Key", a.idempotencyKey)
 	}
 	if a.token != "" {
 		req.Header.Set("Authorization", "Bearer "+a.token)
@@ -62,13 +70,19 @@ func (a *liveAPI) call(key, param, body string, want int) any {
 	}
 	defer res.Body.Close()
 	var envelope struct {
-		Success            bool
-		Status             int
-		TraceID, Timestamp string
-		Data               any
+		Success                           bool
+		Status                            int
+		TraceID, Timestamp, Message, Path string
+		Data                              any
 	}
 	if err := json.NewDecoder(res.Body).Decode(&envelope); err != nil || envelope.TraceID == "" || envelope.TraceID != res.Header.Get("X-Trace-Id") || envelope.Timestamp == "" || res.StatusCode != want || envelope.Success != (want < 400) || (envelope.Status == 0) != envelope.Success {
 		a.t.Fatalf("%s: got HTTP %d, expected %d with valid envelope (%v)", key, res.StatusCode, want, err)
+	}
+	if _, err := time.Parse("2006-01-02T15:04:05.000Z", envelope.Timestamp); err != nil {
+		a.t.Fatalf("%s: invalid UTC timestamp: %v", key, err)
+	}
+	if envelope.Success && envelope.Message != "Success" || !envelope.Success && (envelope.Status != -1 || envelope.Message == "" || envelope.Path != req.URL.Path) {
+		a.t.Fatalf("%s: invalid message, status or error path %q", key, envelope.Path)
 	}
 	if want == 429 && res.Header.Get("Retry-After") == "" {
 		a.t.Fatal("missing Retry-After")
@@ -77,8 +91,9 @@ func (a *liveAPI) call(key, param, body string, want int) any {
 		route.hit = true
 	}
 	cookies := res.Cookies()
-	clearCookie := path == "/auth/logout" || path == "/auth/password"
-	if envelope.Success && (path == "/auth/login" || path == "/auth/refresh" || clearCookie) {
+	clearCookie := envelope.Success && (path == "/auth/logout" || path == "/auth/password") || path == "/auth/refresh" && want == 401
+	setCookie := envelope.Success && (path == "/auth/login" || path == "/auth/refresh")
+	if setCookie || clearCookie {
 		if len(cookies) != 1 || cookies[0].Name != "refreshToken" || cookies[0].Path != "/api/auth" || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteLaxMode || !cookies[0].Secure {
 			a.t.Fatalf("invalid production cookie for %s", key)
 		}
@@ -120,12 +135,41 @@ func (a *liveAPI) deny(anonymous bool) {
 	}
 }
 
+// Removing just the documented permission catches accidental substitutions
+// that an all-permissions administrator and an unprivileged user would miss.
+func (a *liveAPI) checkPermissionCodes(pool *pgxpool.Pool) {
+	a.t.Helper()
+	byCode := make(map[string][]string)
+	for key, route := range a.routes {
+		if route.access != "public" && route.access != "bearer" {
+			byCode[route.access] = append(byCode[route.access], key)
+		}
+	}
+	setStatus := func(code string, status int) {
+		a.t.Helper()
+		tag, err := pool.Exec(a.t.Context(), "UPDATE permissions SET status=$2 WHERE code=$1 AND status<>$2", code, status)
+		if err != nil || tag.RowsAffected() != 1 {
+			a.t.Fatalf("change permission %q: %v", code, err)
+		}
+	}
+	count := 0
+	for code, routes := range byCode {
+		setStatus(code, 0)
+		for _, key := range routes {
+			a.call(key, "1", "", http.StatusForbidden)
+			count++
+		}
+		setStatus(code, 1)
+	}
+	a.t.Logf("verified individual revocation of %d permission codes on %d routes", len(byCode), count)
+}
+
 func jsonBody(values map[string]string) string {
 	data, _ := json.Marshal(values)
 	return string(data)
 }
 
-func exerciseHTTP(t *testing.T, base, secret string, pool *pgxpool.Pool) {
+func exerciseHTTP(t *testing.T, base, secret string, pool *pgxpool.Pool, codes <-chan string) {
 	f, err := os.Open("../../test/contract/routes.csv")
 	if err != nil {
 		t.Fatal(err)
@@ -138,17 +182,14 @@ func exerciseHTTP(t *testing.T, base, secret string, pool *pgxpool.Pool) {
 	a := &liveAPI{t: t, base: base + "/api", client: http.Client{Timeout: 15 * time.Second}, routes: map[string]*contractRoute{}}
 	defer a.client.CloseIdleConnections()
 	for _, row := range rows[1:] {
-		if !slices.Contains([]string{"A1", "H1", "R1", "R3", "C1", "L1"}, row[0]) {
-			continue
-		}
 		status, err := strconv.Atoi(row[5])
 		if err != nil {
 			t.Fatal(err)
 		}
 		a.routes[row[1]+" "+strings.TrimPrefix(row[2], "/api")] = &contractRoute{access: row[3], status: status}
 	}
-	if len(a.routes) != 58 {
-		t.Fatal("batch 3 contract changed")
+	if len(a.routes) != 101 {
+		t.Fatal("route contract changed")
 	}
 	for _, path := range []string{"/health", "/health/readiness", "/health/liveness", "/health/snowflake"} {
 		a.ok("GET "+path, "", "")
@@ -174,7 +215,13 @@ func exerciseHTTP(t *testing.T, base, secret string, pool *pgxpool.Pool) {
 	a.management()
 	a.encodedLookups()
 	a.logs(pool, secret)
+	a.usersAndSessions(pool)
+	a.menusAndNotices(pool)
+	a.files()
+	a.scheduler(pool)
+	a.checkPermissionCodes(pool)
 	a.registration()
+	a.resetByEmail(codes)
 	a.ok("POST /auth/logout", "", "")
 	a.call("GET /auth/me", "", "", 401)
 	// Two previous home requests (one anonymous, one signed) share a bucket.
@@ -190,7 +237,7 @@ func exerciseHTTP(t *testing.T, base, secret string, pool *pgxpool.Pool) {
 			t.Errorf("no successful request for %s", key)
 		}
 	}
-	t.Logf("exercised all %d batch 3 routes via API binary", len(a.routes))
+	t.Logf("exercised all %d routes via API binary", len(a.routes))
 }
 
 func (a *liveAPI) registration() {

@@ -69,8 +69,8 @@ func TestBaselineOnIsolatedSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 1 {
-		t.Fatalf("first upgrade applied %d migrations, want 1", len(results))
+	if len(results) != 2 {
+		t.Fatalf("first upgrade applied %d migrations, want 2", len(results))
 	}
 	results, err = provider.Up(ctx)
 	if err != nil || len(results) != 0 {
@@ -89,9 +89,14 @@ func TestBaselineOnIsolatedSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tombstoneRetention, err := migrations.FS.ReadFile("00002_tombstone_retention.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	broken, err := goose.NewProvider(goose.DialectPostgres, sqlDB, fstest.MapFS{
-		"00001_baseline.sql": {Data: baseline},
-		"00002_failure.sql":  {Data: []byte("-- +goose Up\nCREATE TABLE rollback_probe (id bigint);\nSELECT 1 / 0;\n")},
+		"00001_baseline.sql":            {Data: baseline},
+		"00002_tombstone_retention.sql": {Data: tombstoneRetention},
+		"00003_failure.sql":             {Data: []byte("-- +goose Up\nCREATE TABLE rollback_probe (id bigint);\nSELECT 1 / 0;\n")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +104,7 @@ func TestBaselineOnIsolatedSchema(t *testing.T) {
 	_, err = broken.Up(ctx)
 	requireSQLState(t, err, "22012")
 	var rolledBack bool
-	if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass('rollback_probe') IS NULL AND max(version_id) = 1 FROM goose_db_version").Scan(&rolledBack); err != nil || !rolledBack {
+	if err := sqlDB.QueryRowContext(ctx, "SELECT to_regclass('rollback_probe') IS NULL AND max(version_id) = 2 FROM goose_db_version").Scan(&rolledBack); err != nil || !rolledBack {
 		t.Fatalf("failed migration changed schema or version: rollback=%v err=%v", rolledBack, err)
 	}
 

@@ -1,0 +1,4 @@
+interface:
+  display_name: "go-web 前后端开发规范"
+  short_description: "按项目目录规范开发 Go 服务和 React 页面，核对接口契约并验证改动"
+  default_prompt: "使用 $go-web-dev 按项目规范定位相关模块，完成本次改动并验证。"

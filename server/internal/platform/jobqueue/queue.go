@@ -195,3 +195,10 @@ func (q *Queue) Shutdown() error {
 }
 
 func (q *Queue) Ping() error { return q.client.Ping() }
+
+// Running reports that Asynq has started and has not begun draining.
+func (q *Queue) Running() bool {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	return q.running && !q.closed
+}

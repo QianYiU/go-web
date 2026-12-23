@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { changePasswordSchema } from "#/contracts/account";
 import userService from "@/api/services/userService";
+import { clearClientSession } from "@/auth/session";
+import { useRouter } from "@/routes/hooks";
 import { PasswordRequirements } from "@/components/auth/password-requirements";
 import { Button } from "@/ui/button";
 import { Card, CardContent } from "@/ui/card";
@@ -18,9 +20,14 @@ type FieldType = {
 
 export default function SecurityTab() {
 	const { t } = useTranslation();
+	const { replace } = useRouter();
 	const mutation = useMutation({
 		mutationFn: (values: FieldType) => userService.changePassword({ oldPassword: values.oldPassword, password: values.newPassword }),
-		onSuccess: () => { toast.success("Password updated. Please sign in again."); form.reset(); },
+		onSuccess: () => {
+			clearClientSession(true);
+			replace("/auth/login");
+			toast.success(t("sys.login.passwordUpdated"));
+		},
 	});
 	const form = useForm<FieldType>({
 		defaultValues: {

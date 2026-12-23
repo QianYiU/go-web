@@ -24,6 +24,9 @@
 			"errMsg505": "http版本不支持该请求!"
 		},
 		"login": {
+			"accountMenu": "账户菜单",
+			"passwordUpdated": "密码已修改，请重新登录。",
+			"noPages": "当前账号尚未分配可访问的页面，请联系管理员开通权限。",
 			"backSignIn": "返回",
 			"signInFormTitle": "登录到您的账户",
 			"mobileSignInFormTitle": "手机登录",

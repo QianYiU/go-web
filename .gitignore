@@ -8,3 +8,5 @@
 /server/bin/
 /server/api
 /server/logs/
+/server/uploads/
+/.pnpm-store/

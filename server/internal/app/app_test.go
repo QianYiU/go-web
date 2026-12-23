@@ -3,40 +3,13 @@ package app_test
 import (
 	"context"
 	"errors"
-	"net/url"
-	"os"
-	"strings"
 	"testing"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"go-web/server/internal/app"
 	"go-web/server/internal/platform/config"
 	"go-web/server/internal/platform/mail"
 	"go-web/server/internal/testutil"
 )
-
-// The commands open their own pools, so propagate only the fixture's private
-// schema, never the test database's default search path.
-func testDSN(t *testing.T, pool *pgxpool.Pool) string {
-	t.Helper()
-	dsn := os.Getenv("GO_WEB_TEST_DATABASE_URL")
-	schema := pool.Config().ConnConfig.RuntimeParams["search_path"]
-	if !strings.HasPrefix(schema, "go_test_") {
-		t.Fatal("missing test schema")
-	}
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-		u, err := url.Parse(dsn)
-		if err != nil {
-			t.Fatal("invalid test URL")
-		}
-		q := u.Query()
-		q.Set("search_path", schema)
-		u.RawQuery = q.Encode()
-		return u.String()
-	}
-	return dsn + " search_path=" + schema
-}
 
 func TestRuntime(t *testing.T) {
 	pool := testutil.NewPostgres(t)
@@ -45,7 +18,7 @@ func TestRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Database.URL = testDSN(t, pool)
+	cfg.Database.URL = testutil.PostgresDSN(t, pool)
 	cfg.Redis.Addr = "127.0.0.1:1" // Disabled SMTP must not require Redis or a worker.
 	a, err := app.Open(ctx, cfg)
 	if err != nil {

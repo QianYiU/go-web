@@ -1,7 +1,8 @@
-import ApexChart from "react-apexcharts";
+import ReactApexChart, { type Props as ApexChartProps } from "react-apexcharts";
 import { chartWrapper } from "./styles.css";
 
-import type { Props as ApexChartProps } from "react-apexcharts";
+// Vite can expose the CommonJS wrapper around react-apexcharts' default export.
+const ApexChart = (ReactApexChart as { default?: typeof ReactApexChart }).default ?? ReactApexChart;
 
 export function Chart(props: ApexChartProps) {
 	return (
