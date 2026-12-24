@@ -10,3 +10,4 @@
 /server/logs/
 /server/uploads/
 /.pnpm-store/
+.cache
