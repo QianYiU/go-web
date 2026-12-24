@@ -1,4 +1,6 @@
-# go-web
+#个人ai生成随便玩玩
+
+#go-web
 
 [后端实现计划与多 Agent 任务表](docs/backend-implementation-plan.md) · [第一批验收](docs/progress/P0.md) · [第二批验收](docs/progress/batch2.md) · [第三批验收](docs/progress/batch3.md) · [第四批前专项修复](docs/progress/pre-batch4.md) · [第四批验收](docs/progress/batch4.md) · [第五批验收](docs/progress/batch5.md) · [浏览器验收](docs/progress/W1.md) · [部署恢复](docs/progress/X2.md) · [101 条目标路由](server/test/contract/routes.csv)
 
