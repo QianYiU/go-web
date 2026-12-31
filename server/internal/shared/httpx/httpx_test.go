@@ -151,7 +151,7 @@ func TestDownloadLogsOmitFileName(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	r := setup()
-	r.Use(AccessLog(logger), Errors(logger, true))
+	r.Use(AccessLog(logger, "production"), Errors(logger, true))
 	r.GET("/file/download/:fileName", func(c *gin.Context) {
 		Fail(c, &APIError{Code: 404, Message: "File not found"})
 	})

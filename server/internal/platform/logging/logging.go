@@ -81,6 +81,11 @@ func redactAttr(groups []string, attr slog.Attr) slog.Attr {
 		}
 	}
 	if attr.Value.Kind() == slog.KindAny {
+		// The HTTP projection already sanitized the JSON tree. The generic
+		// cycle guard would otherwise truncate nested menus and page data.
+		if _, ok := attr.Value.Any().(httpFields); ok {
+			return attr
+		}
 		attr.Value = slog.AnyValue(sanitizeAny(attr.Value.Any(), 0))
 	}
 	return attr

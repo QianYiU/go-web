@@ -44,7 +44,7 @@ func NewRouter(cfg config.Config, deps Dependencies, modules ...Register) (*gin.
 		return nil, err
 	}
 	production := cfg.Environment == "production"
-	r.Use(httpx.Trace(), httpx.AccessLog(deps.Logger), httpx.Recovery(deps.Logger, production),
+	r.Use(httpx.Trace(), httpx.AccessLog(deps.Logger, cfg.Environment), httpx.Recovery(deps.Logger, production),
 		httpx.CORS(cfg.HTTP.CORSOrigins), httpx.Errors(deps.Logger, production), decodePathParams)
 	r.NoRoute(func(c *gin.Context) {
 		httpx.Error(c, &httpx.APIError{Code: http.StatusNotFound, Message: "not found"})

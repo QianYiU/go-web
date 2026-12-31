@@ -82,11 +82,38 @@ func operationErrorName(err error, immediate bool) string {
 }
 
 func recordFields(c *gin.Context, raw []byte) {
-	if v, ok := c.Get(operationKey); ok {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(raw, &fields) == nil {
-			v.(*OperationMeta).BodyKeys = slices.Sorted(maps.Keys(fields))
+	operation, audit := c.Get(operationKey)
+	access := accessLogMeta(c)
+	if access != nil && access.development {
+		if fields, ok := decodeLogObject(raw); ok {
+			access.request["body"] = fields
+			if audit {
+				operation.(*OperationMeta).BodyKeys = slices.Sorted(maps.Keys(fields))
+			}
 		}
+		return
+	}
+	if access != nil && len(raw) > 16<<10 {
+		access.request["bodyOmitted"] = "too large"
+		access = nil
+	}
+	if !audit && access == nil {
+		return
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return
+	}
+	if audit {
+		operation.(*OperationMeta).BodyKeys = slices.Sorted(maps.Keys(fields))
+	}
+	if access != nil {
+		access.request["body"] = parameterSummary(fields, func(raw json.RawMessage) string {
+			if len(raw) > 32 {
+				return ""
+			}
+			return string(raw)
+		})
 	}
 }
 

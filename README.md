@@ -54,6 +54,9 @@ make ready API_URL=http://127.0.0.1:8080
 - `make db-status` 只读查询迁移状态。`make db-migrate` 仅在实际库名与迁移目标一致时执行 Goose 升级。应用启动不会自动升级数据库或填入初始数据。
 - 给 Go 业务和 Asynq 各分配独立 Redis 逻辑库，`REDIS_DB` 和 `ASYNQ_REDIS_DB` 必须不同。按实际占用情况修改示例值，项目之间使用独立的 `REDIS_PREFIX`。业务限流、登录和就绪检查使用业务 Redis。
 - 默认只写控制台日志。设置 `LOG_DIR=logs` 可开启文件轮转。登录计数清理和审计写入失败日志沿用请求的 `traceId`。
+- 按 `traceId` 查找 `HTTP request`，`durationMs` 为毫秒耗时。日志内容由 `APP_ENV` 控制，控制台与文件使用相同规则。生产部署请显式设置 `APP_ENV=production`，本地默认值是 `development`。
+- `development` 展开 `request.params`、`request.query`、通过 `BindJSON` 读取的 `request.body` 及 `response.data`、`response.errors` 等 JSON 字段。重复查询参数保留为数组。密码、令牌、验证码、联系方式、系统配置值等递归脱敏，文件传输不记录文件内容或私有文件名。请避免把密钥写入普通文本字段。
+- `production` 和 `test` 只记录白名单摘要。分页响应看 `response.data.count` 和 `total`，失败时看 `response.reason` 和 `response.invalidFields`。查询串超过 4 KiB 或 JSON 请求体超过 16 KiB 时省略对应摘要。
 - `TRUST_PROXY_CIDRS` 默认为空。仅对可信代理解析 `X-Forwarded-For`，忽略单独的 `X-Real-IP`。
 - `CORS_ORIGINS` 未设置时默认 `*`，不允许跨域携带凭据。显式留空时不允许任何跨域来源。跨域发送 Cookie 时请用逗号分隔列出受信任的前端来源。
 

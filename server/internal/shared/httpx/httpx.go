@@ -76,6 +76,9 @@ func printableID(s string) bool {
 
 func Success(c *gin.Context, status int, data any) {
 	recordResult(c, data)
+	if meta := accessLogMeta(c); meta != nil && !meta.development {
+		meta.response = gin.H{"success": true, "status": 0, "message": "Success", "data": resultSummary(data)}
+	}
 	c.JSON(status, gin.H{"success": true, "status": 0, "message": "Success", "data": data, "timestamp": now(), "traceId": TraceID(c)})
 }
 
@@ -93,6 +96,9 @@ func Error(c *gin.Context, e *APIError) {
 	message := e.Message
 	if message == "" {
 		message = http.StatusText(status)
+	}
+	if meta := accessLogMeta(c); meta != nil {
+		meta.response = errorSummary(status, message, e.Errors)
 	}
 	body := gin.H{"success": false, "status": -1, "message": message, "timestamp": now(), "traceId": TraceID(c), "path": c.Request.URL.Path}
 	if len(e.Errors) > 0 {
@@ -148,7 +154,10 @@ func Errors(logger *slog.Logger, production bool) gin.HandlerFunc {
 			if mapped.Code >= 500 {
 				level = slog.LevelError
 			}
-			logger.LogAttrs(c.Request.Context(), level, "HTTP error", slog.String("traceId", TraceID(c)), slog.String("method", c.Request.Method), slog.String("path", logPath(c)), slog.Int("status", mapped.Code))
+			logger.LogAttrs(c.Request.Context(), level, "HTTP error",
+				slog.String("traceId", TraceID(c)), slog.String("method", c.Request.Method),
+				slog.String("path", logPath(c)), slog.Int("status", mapped.Code),
+				slog.String("reason", logReason(mapped.Code, mapped.Message)))
 		}
 		Error(c, mapped)
 	}
@@ -171,32 +180,6 @@ func Recovery(logger *slog.Logger, production bool) gin.HandlerFunc {
 			}
 		}()
 		c.Next()
-	}
-}
-
-// Private downloads must not expose the stored file name in request logs.
-func logPath(c *gin.Context) string {
-	if strings.HasSuffix(c.FullPath(), "/:fileName") {
-		return c.FullPath()
-	}
-	return c.Request.URL.Path
-}
-
-// AccessLog records only method, path, status, duration and trace ID.
-func AccessLog(logger *slog.Logger) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		start := time.Now()
-		c.Next()
-		if logger == nil {
-			return
-		}
-		level := slog.LevelInfo
-		if c.Writer.Status() >= 500 {
-			level = slog.LevelError
-		} else if c.Writer.Status() >= 400 {
-			level = slog.LevelWarn
-		}
-		logger.LogAttrs(c.Request.Context(), level, "HTTP request", slog.String("traceId", TraceID(c)), slog.String("method", c.Request.Method), slog.String("path", logPath(c)), slog.Int("status", c.Writer.Status()), slog.Duration("duration", time.Since(start)))
 	}
 }
 
