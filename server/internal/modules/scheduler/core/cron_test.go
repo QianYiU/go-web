@@ -23,6 +23,7 @@ func TestNestPreview(t *testing.T) {
 		{"0 * * * *", "Asia/Shanghai", "1970-01-01T00:00:00Z", "1970-01-01T01:00:00Z"},
 		{"30 2 * * *", "America/New_York", "2026-03-07T05:00:00Z", "2026-03-07T07:30:00Z 2026-03-08T07:30:00Z 2026-03-09T06:30:00Z"},
 		{"30 1 * * *", "America/New_York", "2026-10-31T04:00:00Z", "2026-10-31T05:30:00Z 2026-11-01T05:30:00Z 2026-11-02T06:30:00Z"},
+		{"30 1 * * *", "America/New_York", "2026-11-01T05:10:00Z", "2026-11-01T05:30:00Z 2026-11-02T06:30:00Z"},
 		{"30 1 * * *", "America/New_York", "2026-11-01T06:10:00Z", "2026-11-02T06:30:00Z"},
 		{"1 0 1 * * *", "America/New_York", "2026-11-01T06:00:00Z", "2026-11-02T06:00:01Z"},
 		{"0 1,2 * * *", "America/New_York", "2026-11-01T06:59:59Z", "2026-11-01T07:00:00Z"},
@@ -68,6 +69,35 @@ func TestNestPreview(t *testing.T) {
 				start = run
 			}
 		})
+	}
+}
+
+func TestRepeatedTimeBoundaries(t *testing.T) {
+	// Lord Howe moves back from 02:00 to 01:30.
+	start := instant(t, "2026-04-04T15:00:00Z")
+	half := 30 * time.Minute
+	for _, tc := range []struct {
+		expr             string
+		at               time.Time
+		other, skipUntil time.Time
+	}{
+		{"45 1 * * *", start.Add(-half - time.Second), time.Time{}, time.Time{}},
+		{"45 1 * * *", start.Add(-half), start, time.Time{}},
+		{"45 1 * * *", start.Add(-time.Second), start.Add(half - time.Second), time.Time{}},
+		{"45 1 * * *", start, start.Add(-half), start.Add(half)},
+		{"45 1 * * *", start.Add(half - time.Second), start.Add(-time.Second), start.Add(half)},
+		{"45 1 * * *", start.Add(half), time.Time{}, time.Time{}},
+		{"45 * * * *", start.Add(-half), time.Time{}, time.Time{}},
+		{"45 * * * *", start, time.Time{}, time.Time{}},
+	} {
+		s, err := ParseSchedule(tc.expr, "Australia/Lord_Howe")
+		if err != nil {
+			t.Fatal(err)
+		}
+		other, skip := s.RepeatedTime(tc.at)
+		if !other.Equal(tc.other) || !skip.Equal(tc.skipUntil) {
+			t.Errorf("%s at %v: partner %v, skip until %v, want %v and %v", tc.expr, tc.at, other, skip, tc.other, tc.skipUntil)
+		}
 	}
 }
 

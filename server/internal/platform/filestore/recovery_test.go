@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -210,6 +211,107 @@ func TestRecoverySyncFailureAndRetry(t *testing.T) {
 		t.Fatal("retry failed when sync became available", err)
 	}
 	assertChunk(t, s, id, original, 1)
+}
+
+func TestUploadedChunksRequiresDirectorySyncOnEveryRetry(t *testing.T) {
+	s := recoveryStore(t)
+	id := uuid.NewString()
+	temporary := s.Path("temp-" + uuid.NewString())
+	original := linkedChunk(t, s, id, temporary)
+	otherTemporary := s.Path("temp-" + uuid.NewString())
+	if err := os.WriteFile(otherTemporary, []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(otherTemporary, s.Path(ChunkName(id, 1))); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	size := func(int32) int32 { return 3 }
+	failure := errors.New("directory sync failed")
+	syncs := 0
+	failSync := func() error {
+		syncs++
+		return failure
+	}
+	s.syncDir = failSync
+	if uploaded, err := s.UploadedChunks(ctx, uuid.NewString(), 2, size); err != nil || len(uploaded) != 0 || syncs != 0 {
+		t.Fatalf("empty upload reported %v with %d syncs and error %v", uploaded, syncs, err)
+	}
+	if uploaded, err := s.UploadedChunks(ctx, id, 2, size); !errors.Is(err, failure) || len(uploaded) != 0 {
+		t.Fatalf("recovery reported %v with error %v, want sync failure and no progress", uploaded, err)
+	}
+	for _, name := range []string{temporary, otherTemporary} {
+		if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("staging link remains after recovery", name, err)
+		}
+	}
+	assertChunk(t, s, id, original, 1)
+	other, err := Open(s.root.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	other.syncDir = failSync
+	for _, store := range []*Store{s, other} {
+		if uploaded, err := store.UploadedChunks(ctx, id, 2, size); !errors.Is(err, failure) || len(uploaded) != 0 {
+			t.Fatalf("retry reported %v after %d syncs with error %v, want sync failure and no progress", uploaded, syncs, err)
+		}
+	}
+	if syncs != 3 {
+		t.Fatalf("got %d directory sync attempts, want one per check", syncs)
+	}
+	other.syncDir = func() error {
+		syncs++
+		return other.syncDirectory()
+	}
+	if uploaded, err := other.UploadedChunks(ctx, id, 2, size); err != nil || !slices.Equal(uploaded, []int32{0, 1}) || syncs != 4 {
+		t.Fatalf("retry after restored sync reported %v after %d syncs with error %v", uploaded, syncs, err)
+	}
+}
+
+func TestUploadedChunksSyncsAfterSweepUnlink(t *testing.T) {
+	s := recoveryStore(t)
+	id := uuid.NewString()
+	temporary := "temp-" + uuid.NewString()
+	linkedChunk(t, s, id, s.Path(temporary))
+	maintenance, err := Open(s.root.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer maintenance.Close()
+
+	failure := errors.New("directory sync failed")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	maintenance.syncDir = func() error {
+		close(started)
+		<-release
+		return failure
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- maintenance.RemoveExpiredTemporary(temporary, time.Now().Add(time.Hour))
+	}()
+	defer func() {
+		close(release)
+		if err := <-done; !errors.Is(err, failure) {
+			t.Error("sweep did not return the sync failure", err)
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sweep did not begin syncing the directory")
+	}
+	s.syncDir = func() error { return failure }
+	size := func(int32) int32 { return 3 }
+	if uploaded, err := s.UploadedChunks(t.Context(), id, 1, size); !errors.Is(err, failure) || len(uploaded) != 0 {
+		t.Fatalf("check reported %v with error %v while sweep sync was pending", uploaded, err)
+	}
+	s.syncDir = s.syncDirectory
+	if uploaded, err := s.UploadedChunks(t.Context(), id, 1, size); err != nil || !slices.Equal(uploaded, []int32{0}) {
+		t.Fatalf("check could not persist progress independently of the sweep, reported %v with error %v", uploaded, err)
+	}
 }
 
 func TestRecoverChunksAcrossBatches(t *testing.T) {

@@ -15,6 +15,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// TCP may advertise a closed window while the receiver drains buffered data.
+// Credit flushed bytes at 512 B/s, bounded to two additional idle intervals.
+// A blocked write earns no further credit. Cancellation always takes priority.
+func downloadDeadline(previous, now time.Time, idle time.Duration, flushed int) time.Time {
+	const bytesPerSecond = 512
+	credit := previous.Sub(now.Add(idle)) + time.Duration(flushed)*time.Second/bytesPerSecond
+	return now.Add(idle + min(max(credit, 0), 2*idle))
+}
+
 // Gin counts the bytes written, but its Flush method discards network errors.
 // Use the underlying writer only for deadlines and error-aware flushing.
 func writeDownload(c *gin.Context, src io.Reader, name string, size int64, idle time.Duration) (int64, error) {
@@ -25,15 +34,17 @@ func writeDownload(c *gin.Context, src io.Reader, name string, size int64, idle 
 	}
 	controller := http.NewResponseController(w.Unwrap())
 	var mu sync.Mutex
-	renew := func() error {
+	var deadline time.Time
+	renew := func(flushed int) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return controller.SetWriteDeadline(time.Now().Add(idle))
+		deadline = downloadDeadline(deadline, time.Now(), idle, flushed)
+		return controller.SetWriteDeadline(deadline)
 	}
-	if err := renew(); err != nil {
+	if err := renew(0); err != nil {
 		return 0, err
 	}
 	done := make(chan struct{})
@@ -56,7 +67,8 @@ func writeDownload(c *gin.Context, src io.Reader, name string, size int64, idle 
 	c.Header("Content-Length", strconv.FormatInt(size, 10))
 	c.Writer.WriteHeaderNow()
 
-	buf := make([]byte, 32<<10)
+	// At 512 B/s a single 32 KiB write could block for over a minute.
+	buf := make([]byte, 4<<10)
 	var written int64
 	for written < size {
 		if err := ctx.Err(); err != nil {
@@ -84,7 +96,7 @@ func writeDownload(c *gin.Context, src io.Reader, name string, size int64, idle 
 			return written, readErr
 		}
 		if written < size {
-			if err := renew(); err != nil {
+			if err := renew(n); err != nil {
 				return written, err
 			}
 		}

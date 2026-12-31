@@ -137,6 +137,50 @@ func TestUpdateProfileGrantSnapshotPostgres(t *testing.T) {
 	}
 }
 
+func TestProfileGrantTimestampsPostgres(t *testing.T) {
+	f := setup(t)
+	f.member()
+	f.exec(`
+		INSERT INTO roles (id,name,code,created_at,updated_at) VALUES
+			(9007199254740993,'imported role','imported-role',timestamp '10000-01-01 12:34:56.123456',timestamp '0002-12-31 23:59:59.456789 BC');
+		INSERT INTO permissions (id,name,code,created_at,updated_at) VALUES
+			(9007199254740994,'imported permission','imported-permission',timestamp '294276-12-31 23:59:59.999999',timestamp '2025-12-31 23:59:59.123999');
+		INSERT INTO menus (id,name,code,type,created_at,updated_at) VALUES
+			(9007199254740995,'imported menu','imported-menu',0,timestamp '4713-11-24 00:00:00.234567 BC',timestamp 'infinity');
+		INSERT INTO user_roles (user_id,role_id) VALUES (1,9007199254740993);
+		INSERT INTO role_permissions (role_id,permission_id) VALUES (9007199254740993,9007199254740994);
+		INSERT INTO role_menus (role_id,menu_id) VALUES (9007199254740993,9007199254740995);
+	`)
+	login := f.want(200, http.MethodPost, "login", loginBody, "", "")
+	for _, request := range []struct{ method, path, body string }{
+		{http.MethodGet, "me?includeAccess=true", ""},
+		{http.MethodPut, "me", `{"nickname":"Updated profile"}`},
+	} {
+		t.Run(request.method, func(t *testing.T) {
+			profile := f.request(request.method, request.path, request.body, login.access(), "")
+			if profile.code != http.StatusOK {
+				t.Fatalf("%s /auth/%s = %d, want 200", request.method, request.path, profile.code)
+			}
+			for _, grant := range []struct{ field, id, created, updated string }{
+				{"roles", "9007199254740993", "10000-01-01T12:34:56.123Z", "-0001-12-31T23:59:59.456Z"},
+				{"permissions", "9007199254740994", "294276-12-31T23:59:59.999Z", "2025-12-31T23:59:59.123Z"},
+				{"menu", "9007199254740995", "-4712-11-24T00:00:00.234Z", "0001-01-01T00:00:00.000Z"},
+			} {
+				rows, ok := profile.data[grant.field].([]any)
+				if !ok || len(rows) != 1 {
+					t.Errorf("%s = %v, want one grant", grant.field, profile.data[grant.field])
+					continue
+				}
+				row, ok := rows[0].(map[string]any)
+				if !ok || row["id"] != grant.id || row["createdAt"] != grant.created || row["updatedAt"] != grant.updated {
+					t.Errorf("%s = %v, want ID %s, createdAt %s, updatedAt %s", grant.field, rows[0], grant.id, grant.created, grant.updated)
+				}
+			}
+		})
+	}
+	f.check(`SELECT EXISTS(SELECT FROM users WHERE id=1 AND nickname='Updated profile')`)
+}
+
 func wantProfileGrants(t *testing.T, data map[string]any, permissions, menus []string) {
 	t.Helper()
 	for field, want := range map[string][]string{"roles": {"1", "2"}, "permissions": permissions, "menu": menus} {

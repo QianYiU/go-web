@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hibiken/asynq"
+	"github.com/jackc/pgx/v5"
 
 	"go-web/server/internal/db"
 	"go-web/server/internal/modules/scheduler/core"
@@ -16,6 +17,23 @@ import (
 	"go-web/server/internal/shared/httpx"
 	"go-web/server/internal/shared/security"
 )
+
+func waitForLock(t *testing.T, blocker pgx.Tx, depth int) {
+	ctx := t.Context()
+	t.Helper()
+	eventually(t, func() bool {
+		var ready bool
+		err := blocker.QueryRow(ctx, `WITH RECURSIVE waiting(pid, depth) AS (
+		    SELECT pg_backend_pid(), 0
+		    UNION ALL
+		    SELECT l.pid, w.depth+1 FROM waiting w JOIN pg_locks l
+		    ON NOT l.granted AND w.pid=ANY(pg_blocking_pids(l.pid))
+		    WHERE w.depth < $1
+		) SELECT EXISTS(SELECT FROM waiting WHERE depth=$1)`, depth).Scan(&ready)
+		check(t, err)
+		return ready
+	})
+}
 
 func TestDeliveryDuringDefinitionEdit(t *testing.T) {
 	for _, tc := range []struct {
@@ -49,24 +67,9 @@ func TestDeliveryDuringDefinitionEdit(t *testing.T) {
 					definition.Patch{ExpectedVersion: tc.version})
 				edited <- err
 			}()
-			waitForLock := func(depth int) {
-				t.Helper()
-				eventually(t, func() bool {
-					var ready bool
-					err := blocker.QueryRow(ctx, `WITH RECURSIVE waiting(pid, depth) AS (
-					    SELECT pg_backend_pid(), 0
-					    UNION ALL
-					    SELECT l.pid, w.depth+1 FROM waiting w JOIN pg_locks l
-					    ON NOT l.granted AND w.pid=ANY(pg_blocking_pids(l.pid))
-					    WHERE w.depth < $1
-					) SELECT EXISTS(SELECT FROM waiting WHERE depth=$1)`, depth).Scan(&ready)
-					check(t, err)
-					return ready
-				})
-			}
-			waitForLock(1)
+			waitForLock(t, blocker, 1)
 			start(t, w)
-			waitForLock(2)
+			waitForLock(t, blocker, 2)
 			check(t, blocker.Rollback(ctx))
 			err = <-edited
 			eventually(t, func() bool {
@@ -124,5 +127,58 @@ func TestOverlapRequiresLiveSibling(t *testing.T) {
 	}))
 	f.assert(t, "status='RUNNING' AND attempt_count=1 FROM scheduled_task_runs WHERE id=$1", job.RunID)
 	f.assert(t, "status='QUEUED' AND attempt_count=0 FROM scheduled_task_runs WHERE id=$1", queued.RunID)
+	f.assert(t, "count(*)=1 FROM scheduled_task_execution_tombstones")
+}
+
+func TestDefinitionEditWaitsForHeartbeat(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	f.useClock(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	w := f.worker(t, nil)
+	job := f.manual(t, w)
+	claim, err := w.runs.Claim(ctx, job)
+	check(t, err)
+	expires := claim.Run.LeaseExpiresAt.Time
+
+	// Renew just before expiry but keep the heartbeat transaction open.
+	// Other sessions will see the old, expired lease when the editor starts.
+	f.exec(t, "UPDATE test_clock SET at=$1", expires.Add(-time.Second))
+	heartbeat, err := f.pool.Begin(ctx)
+	check(t, err)
+	defer heartbeat.Rollback(ctx)
+	q := db.New(heartbeat)
+	_, err = q.SchedulerRunLock(ctx, job.RunID)
+	check(t, err)
+	n, err := q.SchedulerRunHeartbeat(ctx, db.SchedulerRunHeartbeatParams{
+		ID: job.RunID, LeaseToken: claim.Run.LeaseToken, LeaseMs: 60000,
+	})
+	check(t, err)
+	if n != 1 {
+		t.Fatal("expected heartbeat to renew the lease")
+	}
+	f.exec(t, "UPDATE test_clock SET at=$1", expires)
+	f.assert(t, "lease_expires_at<=clock_timestamp() FROM scheduled_task_runs")
+	svc := definition.New(w.store, &f.ids)
+	edit := func() error {
+		_, err := svc.Update(ctx, security.Actor{}, f.task, definition.Patch{ExpectedVersion: 1})
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- edit() }()
+	waitForLock(t, heartbeat, 1)
+	check(t, heartbeat.Commit(ctx))
+	var conflict *httpx.APIError
+	if err = <-done; !errors.As(err, &conflict) || conflict.Code != 409 {
+		t.Fatalf("expected conflict after heartbeat committed, got %v", err)
+	}
+	f.assert(t, "status='RUNNING' AND lease_expires_at>clock_timestamp() FROM scheduled_task_runs")
+	f.assert(t, "version=1 FROM scheduled_tasks")
+	f.assert(t, "count(*)=0 FROM scheduled_task_execution_tombstones")
+
+	// Once the renewed lease really expires, the same edit can supersede it.
+	f.exec(t, "UPDATE test_clock SET at=(SELECT lease_expires_at FROM scheduled_task_runs)")
+	check(t, edit())
+	f.assert(t, "status='SKIPPED' AND skip_reason='DEFINITION_REPLACED' AND lease_token IS NULL FROM scheduled_task_runs")
+	f.assert(t, "version=2 FROM scheduled_tasks")
 	f.assert(t, "count(*)=1 FROM scheduled_task_execution_tombstones")
 }

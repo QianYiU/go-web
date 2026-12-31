@@ -207,6 +207,21 @@ func (q *Queries) SchedulerWorkerLockDue(ctx context.Context, id int64) (Schedul
 	return i, err
 }
 
+const schedulerWorkerOccurrenceExists = `-- name: SchedulerWorkerOccurrenceExists :one
+SELECT EXISTS (
+    SELECT 1 FROM scheduled_task_runs WHERE execution_key = ANY($1::text[])
+    UNION ALL
+    SELECT 1 FROM scheduled_task_execution_tombstones WHERE execution_key = ANY($1::text[])
+)::boolean
+`
+
+func (q *Queries) SchedulerWorkerOccurrenceExists(ctx context.Context, executionKeys []string) (bool, error) {
+	row := q.db.QueryRow(ctx, schedulerWorkerOccurrenceExists, executionKeys)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const schedulerWorkerPendingDelivery = `-- name: SchedulerWorkerPendingDelivery :one
 SELECT EXISTS (
     SELECT 1 FROM scheduled_task_outbox

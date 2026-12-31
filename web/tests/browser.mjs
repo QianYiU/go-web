@@ -203,6 +203,42 @@ async function newAccount(page) {
 	console.log("PASS user creation, editing and first login without grants");
 }
 
+async function privateImageCompatibility(page, url, size) {
+	// Hold the second download until the browser has dispatched the XHR.
+	let requests = 0;
+	await page.route(
+		url,
+		async (route) => {
+			if (++requests === 2) await page.evaluate(() => window.dispatchEvent(new Event("cancel-private-image")));
+			await route.continue();
+		},
+		{ times: 2 },
+	);
+	const result = await page.evaluate(async (url) => {
+		const { default: files, privateFileDownloadPath } = await import("/src/api/services/fileService.ts");
+		const path = privateFileDownloadPath(url);
+		const original = AbortSignal.any;
+		try {
+			AbortSignal.any = undefined;
+			const owner = new AbortController();
+			const blob = await files.loadPrivateImage(path, owner.signal);
+			window.addEventListener("cancel-private-image", () => owner.abort(), { once: true });
+			const request = files.loadPrivateImage(path, owner.signal);
+			const canceled = (promise) =>
+				promise.then(
+					() => false,
+					(err) => err.code === "ERR_CANCELED",
+				);
+			return [blob.size, await canceled(request), await canceled(files.loadPrivateImage(path, owner.signal))];
+		} finally {
+			AbortSignal.any = original;
+		}
+	}, url);
+	assert.equal(requests, 2);
+	assert.deepEqual(result, [size, true, true]);
+	console.log("PASS private image download and cancellation without AbortSignal.any");
+}
+
 async function accountSettings(page) {
 	await navigate(page, "/management/user/account");
 	const avatar = await readFile("src/assets/images/avatars/avatar-1.png");
@@ -216,6 +252,7 @@ async function accountSettings(page) {
 	]);
 	assert(download.request().headers().authorization?.startsWith("Bearer "));
 	assert(avatar.equals(await download.body()));
+	await privateImageCompatibility(page, download.url(), avatar.length);
 	await page.getByRole("tab", { name: "Security" }).click();
 	await page.locator("input[name=oldPassword]").fill("SuperAdmin123!");
 	await page.locator("input[name=newPassword]").fill("Browser9-Changed");

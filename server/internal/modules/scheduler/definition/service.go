@@ -208,7 +208,7 @@ func (s *Service) change(ctx context.Context, id int64, fn func(*db.Queries, pgx
 			return err
 		}
 		if !locked {
-			return &httpx.APIError{Code: http.StatusConflict, Message: "Scheduled task is currently executing; retry after it finishes"}
+			return executionConflict()
 		}
 		task, err := q.SchedulerDefinitionLock(ctx, id)
 		if err != nil {
@@ -219,6 +219,15 @@ func (s *Service) change(ctx context.Context, id int64, fn func(*db.Queries, pgx
 }
 
 func supersede(ctx context.Context, q *db.Queries, id int64, version int32, reason string) error {
+	// A dropped session releases its advisory lock before the handler stops.
+	// The locked definition prevents new claims while we check the lease.
+	active, err := q.SchedulerDefinitionHasLiveLease(ctx, id)
+	if err != nil {
+		return err
+	}
+	if active {
+		return executionConflict()
+	}
 	return q.SchedulerRunSupersede(ctx, db.SchedulerRunSupersedeParams{
 		TaskID: pgtype.Int8{Int64: id, Valid: true}, ThroughVersion: version, Reason: pgtype.Text{String: reason, Valid: true},
 	})
@@ -279,6 +288,10 @@ func missing(err error) error { return adminform.Missing(err, "Scheduled task") 
 
 func versionConflict() error {
 	return &httpx.APIError{Code: http.StatusConflict, Message: "Scheduled task was changed by another request; reload and retry"}
+}
+
+func executionConflict() error {
+	return &httpx.APIError{Code: http.StatusConflict, Message: "Scheduled task is currently executing; retry after it finishes"}
 }
 
 func invalidDefinition(err error) error {

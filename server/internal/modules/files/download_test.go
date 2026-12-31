@@ -11,6 +11,7 @@ import (
 	"net/http/httptrace"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -36,6 +37,61 @@ func (w *downloadWriter) Write(p []byte) (int, error) {
 }
 
 func (w *downloadWriter) FlushError() error { return w.flushErr }
+
+type pipeWriter struct {
+	*httptest.ResponseRecorder
+	conn net.Conn
+}
+
+func (w *pipeWriter) SetWriteDeadline(d time.Time) error { return w.conn.SetWriteDeadline(d) }
+func (w *pipeWriter) Write(b []byte) (int, error)        { return w.conn.Write(b) }
+
+// No kernel buffers: every 256 bytes must actually be read by the peer.
+func TestDownloadContinuousProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server, client := net.Pipe()
+		defer server.Close()
+		defer client.Close()
+		c, _ := gin.CreateTestContext(&pipeWriter{httptest.NewRecorder(), server})
+		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+		const size = 128 << 10
+		done := make(chan error, 1)
+		go func() {
+			_, err := writeDownload(c, zeroReader{}, "slow.bin", size, 30*time.Second)
+			done <- err
+			server.Close()
+		}()
+		for read := 0; read < size; read += 256 {
+			time.Sleep(500 * time.Millisecond)
+			if _, err := io.CopyN(io.Discard, client, 256); err != nil {
+				t.Fatalf("received %d bytes: %v, server: %v", read, err, <-done)
+			}
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestDownloadDeadlineBounded(t *testing.T) {
+	const idle = 30 * time.Second
+	now := time.Now()
+	d := downloadDeadline(time.Time{}, now, idle, 0)
+	if d.Sub(now) != idle {
+		t.Fatal("extended deadline before any progress")
+	}
+	for range 100 {
+		d = downloadDeadline(d, now, idle, 4096)
+	}
+	if d.Sub(now) != 90*time.Second {
+		t.Fatal("unbounded allowance for buffered writes", d.Sub(now))
+	}
+	now = now.Add(68 * time.Second)
+	d = downloadDeadline(d, now, idle, 4096)
+	if d.Sub(now) != idle {
+		t.Fatal("old credit was not consumed", d.Sub(now))
+	}
+}
 
 func TestDownloadBoundedStream(t *testing.T) {
 	for _, tc := range []struct {

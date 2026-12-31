@@ -22,9 +22,12 @@ import (
 
 	"go-web/server/internal/db"
 	"go-web/server/internal/modules/scheduler/core"
+	"go-web/server/internal/modules/scheduler/definition"
 	"go-web/server/internal/modules/scheduler/run"
 	"go-web/server/internal/platform/jobqueue"
 	"go-web/server/internal/platform/store"
+	"go-web/server/internal/shared/httpx"
+	"go-web/server/internal/shared/security"
 	"go-web/server/internal/testutil"
 )
 
@@ -256,10 +259,14 @@ func TestLockLossAndRestart(t *testing.T) {
 	defer cancel()
 	var calls atomic.Int32
 	started := make(chan struct{})
+	release := make(chan struct{})
+	releaseHandler := sync.OnceFunc(func() { close(release) })
+	defer releaseHandler()
 	execute := func(ctx context.Context, c core.Claim) (json.RawMessage, error) {
 		if calls.Add(1) == 1 {
 			close(started)
 			<-ctx.Done()
+			<-release
 		}
 		return json.RawMessage(`{}`), nil
 	}
@@ -282,6 +289,31 @@ func TestLockLossAndRestart(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	check(t, (<-socket).Close())
+	// Wait for PostgreSQL to release the lock while the old handler is still
+	// unwinding. The live lease must survive every definition mutation.
+	lockAvailable := func() bool {
+		var acquired bool
+		check(t, f.pool.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock($1)", f.task).Scan(&acquired))
+		return acquired
+	}
+	eventually(t, lockAvailable)
+	svc := definition.New(b.store, &f.ids)
+	assertConflict := func(err error) {
+		t.Helper()
+		var conflict *httpx.APIError
+		if !errors.As(err, &conflict) || conflict.Code != 409 {
+			t.Fatalf("expected a conflict during a live lease, got %v", err)
+		}
+	}
+	_, err = svc.Update(ctx, security.Actor{}, f.task, definition.Patch{ExpectedVersion: 1})
+	assertConflict(err)
+	_, err = svc.SetStatus(ctx, security.Actor{}, f.task, 0, 1)
+	assertConflict(err)
+	assertConflict(svc.Delete(ctx, security.Actor{}, f.task, 1))
+	f.assert(t, "status=1 AND version=1 FROM scheduled_tasks")
+	f.assert(t, "count(*)=0 FROM scheduled_task_execution_tombstones")
+	f.assert(t, "count(*)=1 FROM scheduled_task_outbox")
+	releaseHandler()
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) {
@@ -306,6 +338,9 @@ func TestLockLossAndRestart(t *testing.T) {
 	if calls.Load() != 2 {
 		t.Fatal(calls.Load())
 	}
+	eventually(t, lockAvailable)
+	_, err = svc.Update(ctx, security.Actor{}, f.task, definition.Patch{ExpectedVersion: 1})
+	check(t, err)
 }
 
 func TestTimeoutWaitsForHandler(t *testing.T) {

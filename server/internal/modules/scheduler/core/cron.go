@@ -225,6 +225,37 @@ func (s *Schedule) calendarStep(clock *cron.SpecSchedule, first time.Time) (time
 	return time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC), false
 }
 
+func (s *Schedule) restrictedHour() bool {
+	return s.spec.Hour&0xffffff != 0xffffff
+}
+
+// RepeatedTime returns the other instant with the same wall time for a
+// restricted hour. Only the second copy has a nonzero skipUntil. Hourly jobs
+// run in both copies and return two zero values, as do ordinary instants.
+func (s *Schedule) RepeatedTime(at time.Time) (other, skipUntil time.Time) {
+	if !s.restrictedHour() {
+		return time.Time{}, time.Time{}
+	}
+	local := at.In(s.zone)
+	start, next := local.ZoneBounds()
+	_, offset := local.Zone()
+	if !start.IsZero() {
+		_, before := start.Add(-time.Second).Zone()
+		width := time.Duration(before-offset) * time.Second
+		if width > 0 && at.Before(start.Add(width)) {
+			return at.UTC().Add(-width), start.UTC().Add(width)
+		}
+	}
+	if !next.IsZero() && at.Before(next) {
+		_, after := next.Zone()
+		width := time.Duration(offset-after) * time.Second
+		if width > 0 && !at.Before(next.Add(-width)) {
+			return at.UTC().Add(width), time.Time{}
+		}
+	}
+	return time.Time{}, time.Time{}
+}
+
 // Next maps local calendar candidates to instants one zone interval at a time.
 // Calendar arithmetic stays in UTC so a nonexistent local time is not silently
 // normalized by time.Date. Only ask robfig for a time of day: its five-year
@@ -236,20 +267,10 @@ func (s *Schedule) Next(from time.Time) (time.Time, error) {
 	clock := *s.spec
 	clock.Month, clock.Dom, clock.Dow = ^uint64(0), ^uint64(0), ^uint64(0)
 	cursor := from.UTC().Truncate(time.Second)
-	restrictedHour := s.spec.Hour&0xffffff != 0xffffff
 	// Recovery can start inside the second copy of a local time, without
-	// crossing the transition in the loop below. Keep the first second
-	// after the fold eligible, including for non-hour offset changes.
-	if restrictedHour {
-		local := cursor.In(s.zone)
-		if start, _ := local.ZoneBounds(); !start.IsZero() {
-			_, before := start.Add(-time.Second).Zone()
-			_, after := local.Zone()
-			end := start.UTC().Add(time.Duration(before-after) * time.Second)
-			if cursor.Before(end) {
-				cursor = end.Add(-time.Second)
-			}
-		}
+	// crossing the transition in the loop below.
+	if _, end := s.RepeatedTime(cursor); !end.IsZero() {
+		cursor = end.Add(-time.Second)
 	}
 	// cron-parser checks day before month and stops at 10,000 iterations.
 	// Reject an entire unmatched date at once even for a per-second job.
@@ -284,7 +305,7 @@ func (s *Schedule) Next(from time.Time) (time.Time, error) {
 		// A restricted hour runs once across a fall fold. Hourly jobs
 		// and every other transition include the first second after it.
 		cursor = transition.UTC()
-		if delta < 0 && restrictedHour {
+		if delta < 0 && s.restrictedHour() {
 			cursor = cursor.Add(-delta)
 		}
 		first := cursor.Add(time.Duration(nextOffset) * time.Second)

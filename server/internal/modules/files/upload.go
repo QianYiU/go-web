@@ -83,21 +83,11 @@ func (s *Service) check(ctx context.Context, owner int64, d declaration) (checkR
 				return err
 			}
 			out = progress(u)
-			if err := s.recoverChunks(ctx, u, 0, u.ChunkTotal); err != nil {
+			uploaded, err := s.disk.UploadedChunks(ctx, out.UploadID, u.ChunkTotal, func(i int32) int32 { return chunkBytes(u, i) })
+			if err != nil {
 				return err
 			}
-			for i := int32(0); i < u.ChunkTotal; i++ {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				valid, err := s.disk.HasSize(filestore.ChunkName(out.UploadID, i), chunkBytes(u, i))
-				if err != nil {
-					return err
-				}
-				if valid {
-					out.Uploaded = append(out.Uploaded, i)
-				}
-			}
+			out.Uploaded = uploaded
 			return nil
 		})
 		return out, err

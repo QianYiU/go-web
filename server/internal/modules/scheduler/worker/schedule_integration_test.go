@@ -58,6 +58,106 @@ func TestCatchUpInsideRepeatedHour(t *testing.T) {
 	}
 }
 
+func TestPersistedSecondFoldCursor(t *testing.T) {
+	newYork := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC)
+	lordHowe := time.Date(2026, 4, 4, 14, 45, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, zone, expression, firstState string
+		first                              time.Time
+		fold                               time.Duration
+		wantSecond                         bool
+	}{
+		{"completed", "America/New_York", "30 1 * * *", "completed", newYork, time.Hour, false},
+		{"queued", "America/New_York", "30 1 * * *", "queued", newYork, time.Hour, false},
+		{"archived", "America/New_York", "30 1 * * *", "archived", newYork, time.Hour, false},
+		{"half hour", "Australia/Lord_Howe", "45 1 * * *", "completed", lordHowe, 30 * time.Minute, false},
+		{"hourly", "America/New_York", "30 * * * *", "completed", newYork, time.Hour, true},
+		{"first missing", "America/New_York", "30 1 * * *", "missing", newYork, time.Hour, true},
+		{"new version", "America/New_York", "30 1 * * *", "old version", newYork, time.Hour, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			ctx := t.Context()
+			f.useClock(t, tc.first)
+			f.exec(t, `UPDATE scheduled_tasks SET cron_expression=$1, timezone=$2,
+			    sync_status='SYNCED', next_run_at=$3`, tc.expression, tc.zone, tc.first)
+			calls := 0
+			execute := func(context.Context, core.Claim) (json.RawMessage, error) {
+				calls++
+				return nil, nil
+			}
+			version := int32(1)
+			if tc.firstState != "missing" {
+				w := f.worker(t, execute)
+				check(t, w.schedule(ctx))
+				key, err := core.ScheduledKey(f.task, version, tc.first)
+				check(t, err)
+				job := f.job(t, key)
+				if tc.firstState != "queued" {
+					check(t, w.consume(ctx, job))
+				}
+				if tc.firstState == "archived" {
+					check(t, w.runs.Delete(ctx, job.RunID))
+				}
+				if tc.firstState == "old version" {
+					version++
+				}
+			}
+			// An older worker could have stored the second instant before restart.
+			second := tc.first.Add(tc.fold)
+			f.exec(t, "UPDATE scheduled_tasks SET next_run_at=$1, version=$2", second, version)
+			f.exec(t, "UPDATE test_clock SET at=$1", second.Add(time.Second))
+			restarted := f.worker(t, execute)
+			check(t, restarted.reconcile(ctx))
+			check(t, restarted.schedule(ctx))
+			f.assert(t, "next_run_at>$1 AND sync_status='SYNCED' FROM scheduled_tasks", second)
+			key, err := core.ScheduledKey(f.task, version, second)
+			check(t, err)
+			f.assert(t, "EXISTS(SELECT FROM scheduled_task_runs WHERE execution_key=$1)=$2", key, tc.wantSecond)
+			f.assert(t, "EXISTS(SELECT FROM scheduled_task_outbox WHERE event_key=$1)=$2", "enqueue:"+key, tc.wantSecond)
+			wantCalls := calls
+			if tc.wantSecond {
+				wantCalls++
+				check(t, restarted.consume(ctx, f.job(t, key)))
+			}
+			if calls != wantCalls {
+				t.Fatalf("got %d calls, want %d", calls, wantCalls)
+			}
+		})
+	}
+}
+
+func TestEarlierCursorAfterSecondFoldCatchUp(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	first := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC)
+	second := first.Add(time.Hour)
+	f.useClock(t, second.Add(time.Second))
+	f.exec(t, `UPDATE scheduled_tasks SET cron_expression='30 1 * * *', timezone='America/New_York',
+	    sync_status='SYNCED', next_run_at=$1`, second)
+	w := f.worker(t, func(context.Context, core.Claim) (json.RawMessage, error) { return nil, nil })
+	check(t, w.schedule(ctx))
+	key, err := core.ScheduledKey(f.task, 1, second)
+	check(t, err)
+	job := f.job(t, key)
+	check(t, w.consume(ctx, job))
+	f.assert(t, "status='SUCCESS' AND scheduled_at=$1 FROM scheduled_task_runs", second)
+
+	// Restore an even older cursor, first with the run present and then
+	// with only the tombstone left. Neither may create a first-copy run.
+	restore := func() {
+		t.Helper()
+		f.exec(t, "UPDATE scheduled_tasks SET next_run_at=$1", first)
+		check(t, w.schedule(ctx))
+		f.assert(t, "next_run_at='2026-11-02 06:30:00+00' FROM scheduled_tasks")
+		f.assert(t, "count(*)=0 FROM scheduled_task_runs WHERE scheduled_at=$1", first)
+		f.assert(t, "count(*)=1 FROM scheduled_task_outbox WHERE operation='ENQUEUE'")
+	}
+	restore()
+	check(t, w.runs.Delete(ctx, job.RunID))
+	restore()
+}
+
 func sparseDue(t *testing.T) (*fixture, time.Time) {
 	t.Helper()
 	f := setup(t)

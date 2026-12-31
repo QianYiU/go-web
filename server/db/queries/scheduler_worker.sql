@@ -8,6 +8,13 @@ SELECT * FROM scheduled_tasks
 WHERE id = $1 AND status = 1 AND next_run_at <= statement_timestamp()
 FOR UPDATE SKIP LOCKED;
 
+-- name: SchedulerWorkerOccurrenceExists :one
+SELECT EXISTS (
+    SELECT 1 FROM scheduled_task_runs WHERE execution_key = ANY(sqlc.arg(execution_keys)::text[])
+    UNION ALL
+    SELECT 1 FROM scheduled_task_execution_tombstones WHERE execution_key = ANY(sqlc.arg(execution_keys)::text[])
+)::boolean;
+
 -- name: SchedulerWorkerUnsynced :many
 SELECT id, version FROM scheduled_tasks
 WHERE id > sqlc.arg(after_id)::bigint

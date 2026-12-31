@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const accessViewMenus = `-- name: AccessViewMenus :many
@@ -62,36 +64,71 @@ func (q *Queries) AccessViewMenus(ctx context.Context, userID int64) ([]Menu, er
 	return items, nil
 }
 
-const accessViewSnapshot = `-- name: AccessViewSnapshot :one
+const accessViewSnapshot = `-- name: AccessViewSnapshot :many
 WITH enabled_roles AS (
     SELECT r.id, r.name, r.code, r.system_key, r.status, r."order", r."desc", r.created_at, r.updated_at FROM roles r
     JOIN user_roles ur ON ur.role_id = r.id
     WHERE ur.user_id = $1 AND r.status = 1
 )
-SELECT jsonb_build_object(
-    'roles', COALESCE((
-        SELECT jsonb_agg(r ORDER BY r.id) FROM enabled_roles r
-    ), '[]'::jsonb),
-    'permissions', COALESCE((
-        SELECT jsonb_agg(p ORDER BY p.id) FROM permissions p
-        WHERE p.status = 1 AND p.id IN (
-            SELECT rp.permission_id FROM role_permissions rp
-            JOIN enabled_roles r ON r.id = rp.role_id
-        )
-    ), '[]'::jsonb),
-    'menus', COALESCE((
-        SELECT jsonb_agg(m) FROM menus m
-        WHERE m.status = 1 AND m.id IN (
-            SELECT rm.menu_id FROM role_menus rm
-            JOIN enabled_roles r ON r.id = rm.role_id
-        )
-    ), '[]'::jsonb)
-)::jsonb AS grants
+SELECT 'role'::text AS kind, r.id, r.name, r.code, r.status, r."desc", r.created_at, r.updated_at, NULL::jsonb AS menu
+FROM enabled_roles r
+UNION ALL
+SELECT 'permission', p.id, p.name, p.code, p.status, p."desc", p.created_at, p.updated_at, NULL::jsonb
+FROM permissions p
+WHERE p.status = 1 AND p.id IN (
+    SELECT rp.permission_id FROM role_permissions rp
+    JOIN enabled_roles r ON r.id = rp.role_id
+)
+UNION ALL
+SELECT 'menu', m.id, m.name, m.code, m.status, m."desc", m.created_at, m.updated_at,
+       to_jsonb(m) - ARRAY['created_at', 'updated_at']
+FROM menus m
+WHERE m.status = 1 AND m.id IN (
+    SELECT rm.menu_id FROM role_menus rm
+    JOIN enabled_roles r ON r.id = rm.role_id
+)
+ORDER BY id
 `
 
-func (q *Queries) AccessViewSnapshot(ctx context.Context, userID int64) ([]byte, error) {
-	row := q.db.QueryRow(ctx, accessViewSnapshot, userID)
-	var grants []byte
-	err := row.Scan(&grants)
-	return grants, err
+type AccessViewSnapshotRow struct {
+	Kind      string           `json:"kind"`
+	ID        int64            `json:"id"`
+	Name      string           `json:"name"`
+	Code      string           `json:"code"`
+	Status    int32            `json:"status"`
+	Desc      pgtype.Text      `json:"desc"`
+	CreatedAt pgtype.Timestamp `json:"created_at"`
+	UpdatedAt pgtype.Timestamp `json:"updated_at"`
+	Menu      []byte           `json:"menu"`
+}
+
+// Keep timestamps native so pgx can decode the full PostgreSQL range.
+func (q *Queries) AccessViewSnapshot(ctx context.Context, userID int64) ([]AccessViewSnapshotRow, error) {
+	rows, err := q.db.Query(ctx, accessViewSnapshot, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AccessViewSnapshotRow
+	for rows.Next() {
+		var i AccessViewSnapshotRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.ID,
+			&i.Name,
+			&i.Code,
+			&i.Status,
+			&i.Desc,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Menu,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

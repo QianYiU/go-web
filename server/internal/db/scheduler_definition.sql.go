@@ -137,6 +137,24 @@ func (q *Queries) SchedulerDefinitionFind(ctx context.Context, id int64) (Schedu
 	return i, err
 }
 
+const schedulerDefinitionHasLiveLease = `-- name: SchedulerDefinitionHasLiveLease :one
+WITH running AS MATERIALIZED (
+    SELECT lease_expires_at FROM scheduled_task_runs
+    WHERE task_id = $1::bigint AND status = 'RUNNING'
+    FOR UPDATE
+)
+SELECT EXISTS(SELECT 1 FROM running WHERE lease_expires_at > clock_timestamp())::boolean
+`
+
+// Lock before checking expiry so an in-flight heartbeat cannot renew a
+// seemingly expired lease between the check and superseding the run.
+func (q *Queries) SchedulerDefinitionHasLiveLease(ctx context.Context, taskID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, schedulerDefinitionHasLiveLease, taskID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const schedulerDefinitionLock = `-- name: SchedulerDefinitionLock :one
 SELECT id, name, handler_key, parameters, cron_expression, timezone, status, version, timeout_ms, sync_status, description, last_run_at, last_run_status, next_run_at, created_by, updated_by, created_at, updated_at FROM scheduled_tasks WHERE id = $1 FOR UPDATE
 `
