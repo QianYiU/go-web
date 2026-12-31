@@ -3,6 +3,7 @@
 # 在 server/ 下执行，让 mise 读取该目录的 .tool-versions。
 RUN := $(if $(shell command -v mise 2>/dev/null),mise exec --)
 GO ?= $(RUN) go
+AIR ?= $(RUN) air
 SQLC ?= $(RUN) sqlc
 PNPM ?= pnpm
 API_URL ?= http://127.0.0.1:3000
@@ -22,17 +23,17 @@ help: ## 查看可用命令
 
 ##@ 后端开发
 init: server/.env ## 初始化后端配置并下载 Go 依赖
-	@if command -v mise >/dev/null 2>&1; then cd server && mise install go sqlc; fi
+	@if command -v mise >/dev/null 2>&1; then cd server && mise install; fi
 	cd server && $(GO) mod download
 
 server/.env deploy/.env: %: %.example
 	@if [ ! -e "$@" ]; then umask 077 && cp "$<" "$@"; fi
 
-dev: ## 启动 Go API，按 Ctrl+C 停止
-	cd server && $(GO) run ./cmd/api
+dev: ## 用 Air 热重载 Go API，可与 web-dev 并行启动
+	cd server && $(AIR) -c .air.api.toml
 
-worker: ## 启动调度 Worker，按 SMTP 配置消费邮件
-	cd server && $(GO) run ./cmd/worker
+worker: ## 用 Air 热重载调度 Worker，按 SMTP 配置消费邮件
+	cd server && $(AIR) -c .air.worker.toml
 
 build: ## 编译 API、Worker、迁移、初始化和节点管理命令到 server/bin/
 	cd server && $(GO) build -o bin/ ./cmd/...

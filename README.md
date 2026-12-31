@@ -26,9 +26,17 @@ make db-seed
 make dev
 ```
 
-`make init` 只在缺少 `server/.env` 时复制示例，随后下载 Go 依赖。若已安装 mise，它会按 `server/.tool-versions` 准备 Go 1.25.12 和 sqlc 1.31.1。未使用 mise 时，Make 直接调用 PATH 中的工具。仓库包含生成代码，运行 API 只需要 Go。
+`make init` 只在缺少 `server/.env` 时复制示例，随后下载 Go 依赖。若已安装 mise，它会按 [server/.tool-versions](server/.tool-versions) 准备 Go、sqlc 和 Air。已有项目首次使用热重载时也请运行一次 `make init`。未使用 mise 时，Make 直接调用 PATH 中的工具，开发时需要自行安装 Air。
 
-`make dev` 在前台运行 API，按 Ctrl+C 停止。默认监听 `127.0.0.1:3000`，可通过 `HTTP_ADDR` 修改。数据库可使用 `PG*` 变量或 `DATABASE_URL`，进程环境变量优先于文件中的同名配置。API 启动时需要连接 PostgreSQL 并领取发号节点，首次启动前须完成迁移。
+| 开发命令 | 保存代码后的行为 |
+| --- | --- |
+| `make dev` | Air 重新编译并重启 API |
+| `make -j2 dev web-dev` | 并行启动 API 和 Vite，后端由 Air 重启，前端由 Vite 热更新。首次启动前端先运行 `make web-install` |
+| `make worker` | Air 重新编译并重启 Worker，可在另一个终端运行 |
+
+按 Ctrl+C 停止当前终端的服务。[API](server/.air.api.toml) 和 [Worker](server/.air.worker.toml) 分别监听自己的入口，共同监听 `server/internal/`、`server/openapi/` 中的源码和资源，以及 `server/.env`、`go.mod` 和 `go.sum`。修改 `*_test.go`、上传文件或编译产物不会触发重启。修改 `server/db/queries/` 后先运行 `make sqlc`，生成的 Go 文件变化会触发重载。
+
+API 默认监听 `127.0.0.1:3000`，可通过 `HTTP_ADDR` 修改。数据库可使用 `PG*` 变量或 `DATABASE_URL`，进程环境变量优先于文件中的同名配置。API 启动时需要连接 PostgreSQL 并领取发号节点，首次启动前须完成迁移。
 
 在另一个终端里检查服务。
 

@@ -1,0 +1,16 @@
+tmp_dir = "bin/air-api"
+
+[build]
+cmd = "go build -o ./bin/air-api/api ./cmd/api"
+entrypoint = ["./bin/air-api/api"]
+include_dir = ["cmd/api", "internal", "openapi"]
+include_ext = ["go", "json", "html", "js", "gz"]
+include_file = [".env", "go.mod", "go.sum"]
+exclude_regex = ['_test\.go$']
+delay = 300
+stop_on_error = true
+send_interrupt = true
+kill_delay = "90s"
+
+[misc]
+clean_on_exit = true
