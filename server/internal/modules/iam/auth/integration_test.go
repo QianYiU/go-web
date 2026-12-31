@@ -117,7 +117,11 @@ func (r response) access() string {
 }
 
 func (f *fixture) request(method, path, body, access, refresh string) response {
-	r := httptest.NewRequest(method, "/v2/auth/"+path, strings.NewReader(body))
+	return f.requestContext(f.t.Context(), method, path, body, access, refresh)
+}
+
+func (f *fixture) requestContext(ctx context.Context, method, path, body, access, refresh string) response {
+	r := httptest.NewRequestWithContext(ctx, method, "/v2/auth/"+path, strings.NewReader(body))
 	r.RemoteAddr = "192.0.2.4:5678"
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("User-Agent", "go-web auth test")

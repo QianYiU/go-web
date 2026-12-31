@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,15 @@ func TestNestPreview(t *testing.T) {
 		{"0 * * * *", "Asia/Shanghai", "1970-01-01T00:00:00Z", "1970-01-01T01:00:00Z"},
 		{"30 2 * * *", "America/New_York", "2026-03-07T05:00:00Z", "2026-03-07T07:30:00Z 2026-03-08T07:30:00Z 2026-03-09T06:30:00Z"},
 		{"30 1 * * *", "America/New_York", "2026-10-31T04:00:00Z", "2026-10-31T05:30:00Z 2026-11-01T05:30:00Z 2026-11-02T06:30:00Z"},
+		{"30 1 * * *", "America/New_York", "2026-11-01T06:10:00Z", "2026-11-02T06:30:00Z"},
+		{"1 0 1 * * *", "America/New_York", "2026-11-01T06:00:00Z", "2026-11-02T06:00:01Z"},
+		{"0 1,2 * * *", "America/New_York", "2026-11-01T06:59:59Z", "2026-11-01T07:00:00Z"},
+		{"0 1,2 * * *", "America/New_York", "2026-11-01T07:00:00Z", "2026-11-02T06:00:00Z"},
+		{"30 * * * *", "America/New_York", "2026-11-01T06:10:00Z", "2026-11-01T06:30:00Z"},
+		{"* * * * *", "America/New_York", "2026-11-01T06:10:00Z", "2026-11-01T06:11:00Z"},
+		{"45 1 * * *", "Australia/Lord_Howe", "2026-04-04T15:10:00Z", "2026-04-05T15:15:00Z"},
+		{"0 2 * * *", "Australia/Lord_Howe", "2026-04-04T15:10:00Z", "2026-04-04T15:30:00Z"},
+		{"30 1 * * *", "Asia/Shanghai", "2026-11-01T17:10:00Z", "2026-11-01T17:30:00Z"},
 		{"*/20 * * * *", "America/New_York", "2026-11-01T05:40:00Z", "2026-11-01T06:00:00Z 2026-11-01T06:20:00Z"},
 		{"0 2 * * *", "America/New_York", "2026-03-08T06:59:00Z", "2026-03-08T07:00:00Z"},
 		{"0 0 L * *", "America/New_York", "2026-03-08T06:59:00Z", "2026-03-31T04:00:00Z 2026-04-30T04:00:00Z"},
@@ -132,6 +142,32 @@ func TestNestSparseSchedules(t *testing.T) {
 	got, err = s.Next(instant(t, "2044-07-08T00:00:00Z"))
 	if err != nil || !got.Equal(instant(t, "2072-02-29T00:00:00Z")) {
 		t.Fatal(got, err)
+	}
+}
+
+func TestSparseSearchLimitDiffersFromInvalidDate(t *testing.T) {
+	start := instant(t, "2028-02-28T00:00:00Z")
+	s, err := ParseSchedule("0 0 * 2 TUE#5", "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := s.Next(start)
+	if err != nil || !at.Equal(instant(t, "2028-02-29T00:00:00Z")) {
+		t.Fatal(at, err)
+	}
+	_, limit := s.Next(at.Add(time.Second))
+	if !errors.Is(limit, ErrSearchLimit) {
+		t.Fatalf("expected a distinct search limit, got %v", limit)
+	}
+	if runs, err := s.Preview(start); runs != nil || !errors.Is(err, limit) {
+		t.Fatal(runs, err)
+	}
+	impossible, err := ParseSchedule("0 0 31 2 *", "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := impossible.Next(start); !errors.Is(err, errNoFutureExecution) {
+		t.Fatal(err)
 	}
 }
 

@@ -62,82 +62,36 @@ func (q *Queries) AccessViewMenus(ctx context.Context, userID int64) ([]Menu, er
 	return items, nil
 }
 
-const accessViewPermissions = `-- name: AccessViewPermissions :many
-SELECT p.id, p.parent_id, p.name, p.code, p.is_system, p.type, p."order", p.status, p."desc", p.created_at, p.updated_at FROM permissions p
-WHERE p.status = 1 AND p.id IN (
-    SELECT rp.permission_id FROM user_roles ur
-    JOIN roles r ON r.id = ur.role_id AND r.status = 1
-    JOIN role_permissions rp ON rp.role_id = r.id
-    WHERE ur.user_id = $1
+const accessViewSnapshot = `-- name: AccessViewSnapshot :one
+WITH enabled_roles AS (
+    SELECT r.id, r.name, r.code, r.system_key, r.status, r."order", r."desc", r.created_at, r.updated_at FROM roles r
+    JOIN user_roles ur ON ur.role_id = r.id
+    WHERE ur.user_id = $1 AND r.status = 1
 )
-ORDER BY p.id
+SELECT jsonb_build_object(
+    'roles', COALESCE((
+        SELECT jsonb_agg(r ORDER BY r.id) FROM enabled_roles r
+    ), '[]'::jsonb),
+    'permissions', COALESCE((
+        SELECT jsonb_agg(p ORDER BY p.id) FROM permissions p
+        WHERE p.status = 1 AND p.id IN (
+            SELECT rp.permission_id FROM role_permissions rp
+            JOIN enabled_roles r ON r.id = rp.role_id
+        )
+    ), '[]'::jsonb),
+    'menus', COALESCE((
+        SELECT jsonb_agg(m) FROM menus m
+        WHERE m.status = 1 AND m.id IN (
+            SELECT rm.menu_id FROM role_menus rm
+            JOIN enabled_roles r ON r.id = rm.role_id
+        )
+    ), '[]'::jsonb)
+)::jsonb AS grants
 `
 
-func (q *Queries) AccessViewPermissions(ctx context.Context, userID int64) ([]Permission, error) {
-	rows, err := q.db.Query(ctx, accessViewPermissions, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Permission
-	for rows.Next() {
-		var i Permission
-		if err := rows.Scan(
-			&i.ID,
-			&i.ParentID,
-			&i.Name,
-			&i.Code,
-			&i.IsSystem,
-			&i.Type,
-			&i.Order,
-			&i.Status,
-			&i.Desc,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const accessViewRoles = `-- name: AccessViewRoles :many
-SELECT r.id, r.name, r.code, r.system_key, r.status, r."order", r."desc", r.created_at, r.updated_at FROM roles r
-JOIN user_roles ur ON ur.role_id = r.id
-WHERE ur.user_id = $1 AND r.status = 1
-ORDER BY r.id
-`
-
-func (q *Queries) AccessViewRoles(ctx context.Context, userID int64) ([]Role, error) {
-	rows, err := q.db.Query(ctx, accessViewRoles, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Role
-	for rows.Next() {
-		var i Role
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.Code,
-			&i.SystemKey,
-			&i.Status,
-			&i.Order,
-			&i.Desc,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+func (q *Queries) AccessViewSnapshot(ctx context.Context, userID int64) ([]byte, error) {
+	row := q.db.QueryRow(ctx, accessViewSnapshot, userID)
+	var grants []byte
+	err := row.Scan(&grants)
+	return grants, err
 }

@@ -13,12 +13,12 @@ export function usePrivateAvatar(source?: string): string | undefined {
 
 	useEffect(() => {
 		if (!source || !downloadPath || !userId || !authenticated) return;
-		let active = true;
+		const controller = new AbortController();
 		let objectUrl: string | undefined;
 		void fileService
-			.loadPrivateImage(downloadPath)
+			.loadPrivateImage(downloadPath, controller.signal)
 			.then((blob) => {
-				if (!active) return;
+				if (controller.signal.aborted) return;
 				if (!["image/jpeg", "image/png", "image/gif", "image/webp"].includes(blob.type)) return;
 				objectUrl = URL.createObjectURL(blob);
 				setLoaded({ source, userId, objectUrl });
@@ -27,7 +27,7 @@ export function usePrivateAvatar(source?: string): string | undefined {
 				// A missing or unauthorized old avatar uses the caller's fallback.
 			});
 		return () => {
-			active = false;
+			controller.abort();
 			if (objectUrl) URL.revokeObjectURL(objectUrl);
 		};
 	}, [source, downloadPath, userId, authenticated]);

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -143,5 +144,19 @@ func TestErrorChainAndRecovery(t *testing.T) {
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.message) || strings.Contains(w.Body.String(), "hidden") {
 			t.Fatalf("%s: %d %s", tc.path, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestDownloadLogsOmitFileName(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	r := setup()
+	r.Use(AccessLog(logger), Errors(logger, true))
+	r.GET("/file/download/:fileName", func(c *gin.Context) {
+		Fail(c, &APIError{Code: 404, Message: "File not found"})
+	})
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/file/download/private-name.png", nil))
+	if strings.Contains(logs.String(), "private-name") || strings.Count(logs.String(), "/file/download/:fileName") != 2 {
+		t.Fatal(logs.String())
 	}
 }

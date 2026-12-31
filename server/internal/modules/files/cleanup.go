@@ -106,14 +106,15 @@ func (s *Service) cleanup(ctx context.Context, after *cursor) error {
 // again after taking the same lock used to publish files and chunks.
 func (s *Service) sweep(ctx context.Context, cursor *filestore.Cursor) error {
 	now := time.Now()
+	tempCutoff := now.Add(-time.Duration(s.cfg.TempTTL) * time.Second)
 	var names []string
 	var ids []pgtype.UUID
 	candidates := make(map[string]pgtype.UUID)
 	var failed error
 	err := s.disk.Scan(ctx, cursor, func(name, upload string, temp bool, mtime time.Time) error {
 		if temp {
-			if now.Sub(mtime) > time.Duration(s.cfg.TempTTL)*time.Second {
-				if err := s.disk.Remove(name); err != nil {
+			if mtime.Before(tempCutoff) {
+				if err := s.disk.RemoveExpiredTemporary(name, tempCutoff); err != nil {
 					failed = err
 				}
 			}

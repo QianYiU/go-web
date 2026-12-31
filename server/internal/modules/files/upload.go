@@ -83,6 +83,9 @@ func (s *Service) check(ctx context.Context, owner int64, d declaration) (checkR
 				return err
 			}
 			out = progress(u)
+			if err := s.recoverChunks(ctx, u, 0, u.ChunkTotal); err != nil {
+				return err
+			}
 			for i := int32(0); i < u.ChunkTotal; i++ {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -142,6 +145,10 @@ func (s *Service) extend(ctx context.Context, q *db.Queries, id pgtype.UUID) (db
 	return q.FilesExtend(ctx, db.FilesExtendParams{ID: id, Ttl: int32(s.cfg.SessionTTL)})
 }
 
+func (s *Service) recoverChunks(ctx context.Context, u db.FileUpload, first, end int32) error {
+	return s.disk.RecoverChunks(ctx, u.ID.String(), first, end, func(i int32) int32 { return chunkBytes(u, i) })
+}
+
 func (s *Service) chunk(ctx context.Context, owner int64, id pgtype.UUID, index int32, t *filestore.Temporary) error {
 	return s.withUpload(ctx, owner, id, func(q *db.Queries, u db.FileUpload) error {
 		if u.Status != "OPEN" {
@@ -152,6 +159,9 @@ func (s *Service) chunk(ctx context.Context, owner int64, id pgtype.UUID, index 
 		}
 		if t.Size != chunkBytes(u, index) {
 			return apiError(400, "Chunk size does not match upload specification")
+		}
+		if err := s.recoverChunks(ctx, u, index, index+1); err != nil {
+			return err
 		}
 		// Verify the lock connection immediately before the immutable link.
 		// A conflicting retry rolls back the TTL extension as well.
@@ -183,6 +193,9 @@ func (s *Service) merge(ctx context.Context, owner int64, id pgtype.UUID) (recor
 		defer release()
 		t, err := s.disk.Stage(ctx, int64(u.FileSize), func(w io.Writer) error {
 			checked := time.Now()
+			if err := s.recoverChunks(ctx, u, 0, u.ChunkTotal); err != nil {
+				return err
+			}
 			for i := int32(0); i < u.ChunkTotal; i++ {
 				if time.Since(checked) >= time.Second {
 					if err := q.CheckDatabase(ctx); err != nil {

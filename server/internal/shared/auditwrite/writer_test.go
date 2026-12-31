@@ -1,12 +1,16 @@
 package auditwrite
 
 import (
+	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
 
 	"go-web/server/internal/platform/store"
 	"go-web/server/internal/testutil"
@@ -58,6 +62,64 @@ func TestOperationMetadata(t *testing.T) {
 	w.Login(t.Context(), Login{})
 	if w.FailureCount() != 2 {
 		t.Fatal("ordinary audit failures must be counted")
+	}
+}
+
+func TestOperationMetadataLength(t *testing.T) {
+	// This complete query fits exactly when the limit counts characters, as
+	// before. A quote and a newline count as two after JSON encoding.
+	key := strings.Repeat("测", 1964) + "\"\n"
+	p := operationParams(Operation{QueryKeys: []string{key}, Success: true, Returned: true, ResultID: "9007199254740993"})
+	var exact struct{ QueryKeys []string }
+	if utf8.RuneCountInString(p.Params.String) != 2000 || json.Unmarshal([]byte(p.Params.String), &exact) != nil ||
+		!reflect.DeepEqual(exact.QueryKeys, []string{key}) {
+		t.Fatalf("exact limit count = %d, keys retained = %d", utf8.RuneCountInString(p.Params.String), len(exact.QueryKeys))
+	}
+
+	tooLong := strings.Repeat("测", 2001)
+	p = operationParams(Operation{
+		BodyKeys: []string{"password", tooLong}, QueryKeys: []string{"令牌"},
+		Success: true, Returned: true, ResultID: tooLong,
+	})
+	var limited struct {
+		BodyKeys, QueryKeys []string
+		OmittedKeys         int
+	}
+	if utf8.RuneCountInString(p.Params.String) > 2000 || json.Unmarshal([]byte(p.Params.String), &limited) != nil ||
+		!reflect.DeepEqual(limited.BodyKeys, []string{"password"}) || !reflect.DeepEqual(limited.QueryKeys, []string{"令牌"}) ||
+		limited.OmittedKeys != 1 || p.Result.String != `{"returned":true}` {
+		t.Fatalf("invalid bounded metadata: %q, %q", p.Params.String, p.Result.String)
+	}
+}
+
+func TestSecurityAuditPreservesLongRedactedDetail(t *testing.T) {
+	pool := testutil.NewPostgres(t)
+	s := store.New(pool)
+	w := New(s, &sequence{})
+	detail := strings.Repeat("授权变更", 700)
+	err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		return w.Security(t.Context(), tx, Identity{}, Event{
+			Module: "role", Action: "change", TargetID: "9007199254740993",
+			Detail: map[string]any{"note": detail, "nested": []map[string]string{{"refresh-token": "private"}}},
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := pool.QueryRow(t.Context(), "SELECT params FROM operation_logs").Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		TargetID, Note string
+		Nested         []map[string]string
+	}
+	if err := json.Unmarshal([]byte(stored), &got); err != nil {
+		t.Fatalf("security audit is invalid JSON at %d characters: %v", utf8.RuneCountInString(stored), err)
+	}
+	if got.TargetID != "9007199254740993" || got.Note != detail ||
+		!reflect.DeepEqual(got.Nested, []map[string]string{{"refresh-token": "******"}}) {
+		t.Fatal("security audit lost detail or redaction")
 	}
 }
 

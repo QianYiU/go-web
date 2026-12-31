@@ -94,17 +94,22 @@ func flag(raw json.RawMessage, create bool) pgtype.Bool {
 	return pgtype.Bool{Bool: enabled, Valid: true}
 }
 
-func checkParent(ctx context.Context, q *db.Queries, id int64, parent pgtype.Int8) error {
+func checkParent(ctx context.Context, q *db.Queries, id int64, parent pgtype.Int8) ([]int64, error) {
 	if !parent.Valid {
-		return nil
+		return nil, nil
 	}
 	rows, err := q.MenuAncestors(ctx, parent.Int64)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	path := make(map[int64]int64, len(rows))
+	ids := make([]int64, 0, len(rows))
 	for _, row := range rows {
 		path[row.ID] = row.ParentID.Int64
+		ids = append(ids, row.ID)
 	}
-	return adminform.CheckPath("Menu", id, parent.Int64, path)
+	if err := adminform.CheckPath("Menu", id, parent.Int64, path); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }

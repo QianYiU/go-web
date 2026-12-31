@@ -55,7 +55,28 @@ export function privateFileDownloadPath(value: string): string | null {
 	}
 }
 
-const loadPrivateImage = (downloadPath: string) =>
-	apiClient.get<Blob>({ url: downloadPath, responseType: "blob", silent: true });
+// Slow downloads can outlive the default request timeout. Bound inactivity
+// separately and let the avatar owner cancel on unmount or user change.
+const loadPrivateImage = async (downloadPath: string, signal: AbortSignal) => {
+	const idle = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const resetTimer = () => {
+		clearTimeout(timer);
+		timer = setTimeout(() => idle.abort(), 60_000);
+	};
+	resetTimer();
+	try {
+		return await apiClient.get<Blob>({
+			url: downloadPath,
+			responseType: "blob",
+			silent: true,
+			timeout: 0,
+			signal: AbortSignal.any([signal, idle.signal]),
+			onDownloadProgress: resetTimer,
+		});
+	} finally {
+		clearTimeout(timer);
+	}
+};
 
 export default { upload, check, uploadChunk, merge, loadPrivateImage };

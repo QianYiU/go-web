@@ -4,7 +4,6 @@ package auditwrite
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
 	"strings"
@@ -89,7 +88,7 @@ func (w *Writer) Security(ctx context.Context, tx pgx.Tx, user Identity, e Event
 	return db.New(tx).AuditWriteOperation(ctx, db.AuditWriteOperationParams{
 		ID: id, Category: "security", UserID: userID(user), Username: text(user.Username, 100),
 		Module: e.Module, Action: e.Action, Method: "INTERNAL", Url: "/" + e.Module + "/" + e.TargetID,
-		Params: text(params, 2000), Status: 1, Duration: pgtype.Int4{Valid: true},
+		Params: pgtype.Text{String: params, Valid: true}, Status: 1, Duration: pgtype.Int4{Valid: true},
 	})
 }
 
@@ -135,30 +134,15 @@ func operationParams(o Operation) db.AuditWriteOperationParams {
 	if o.Category == "" {
 		o.Category = "security"
 	}
-	if o.BodyKeys == nil {
-		o.BodyKeys = []string{}
-	}
-	if o.QueryKeys == nil {
-		o.QueryKeys = []string{}
-	}
-	// Both payloads contain only strings, slices of strings and booleans.
-	params, _ := json.Marshal(struct {
-		Body  []string `json:"bodyKeys"`
-		Query []string `json:"queryKeys"`
-	}{o.BodyKeys, o.QueryKeys})
 	path, _, _ := strings.Cut(o.URL, "?")
 	p := db.AuditWriteOperationParams{
 		Category: o.Category, UserID: userID(o.User), Username: text(o.User.Username, 100),
 		Module: o.Module, Action: o.Action, Method: o.Method, Url: clip(path, 500),
-		Ip: text(o.IP, 50), UserAgent: text(o.UserAgent, 500), Params: text(string(params), 2000),
+		Ip: text(o.IP, 50), UserAgent: text(o.UserAgent, 500), Params: pgtype.Text{String: operationFieldNames(o.BodyKeys, o.QueryKeys), Valid: true},
 		Status: status(o.Success), Duration: pgtype.Int4{Int32: int32(min(math.MaxInt32, max(0, o.Duration.Milliseconds()))), Valid: true},
 	}
 	if o.Success && o.Returned {
-		result, _ := json.Marshal(struct {
-			Returned bool   `json:"returned"`
-			ID       string `json:"id,omitempty"`
-		}{o.Returned, o.ResultID})
-		p.Result = text(string(result), 2000)
+		p.Result = pgtype.Text{String: operationResult(o.ResultID), Valid: true}
 	} else if !o.Success {
 		p.ErrorMsg = text(o.ErrorName, 100)
 	}

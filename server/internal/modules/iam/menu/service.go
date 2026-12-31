@@ -88,8 +88,20 @@ func (s *Service) save(ctx context.Context, actor security.Actor, id int64, body
 				return auditwrite.Event{}, &httpx.APIError{Code: http.StatusConflict, Message: "Menu code already exists"}
 			}
 		}
-		if err := checkParent(ctx, q, id, params.ParentID); err != nil {
+		ancestors, err := checkParent(ctx, q, id, params.ParentID)
+		if err != nil {
 			return auditwrite.Event{}, err
+		}
+		if !create && params.ParentID.Valid && params.ParentID != before.ParentID {
+			missing, err := q.MenuMoveMissingGrants(ctx, db.MenuMoveMissingGrantsParams{MenuID: id, AncestorIds: ancestors})
+			if err != nil {
+				return auditwrite.Event{}, err
+			}
+			if missing {
+				return auditwrite.Event{}, &httpx.APIError{
+					Code: http.StatusConflict, Message: "部分角色尚未获授目标父级菜单，请先调整角色授权后再移动",
+				}
+			}
 		}
 		if create {
 			id, err = s.ids.NextID()

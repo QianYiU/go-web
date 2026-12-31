@@ -63,9 +63,14 @@ UPDATE scheduled_task_runs AS r
 SET status = 'SKIPPED', started_at = COALESCE(started_at, statement_timestamp()),
     finished_at = statement_timestamp(), duration_ms = 0, skip_reason = sqlc.arg(reason),
     lease_token = NULL, lease_expires_at = NULL, heartbeat_at = NULL
-WHERE id = sqlc.arg(id)
-  AND (status = 'QUEUED' OR (status = 'RUNNING' AND (lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp())))
-RETURNING *;
+WHERE r.id = sqlc.arg(id)
+  AND (r.status = 'QUEUED' OR (r.status = 'RUNNING' AND (r.lease_expires_at IS NULL OR r.lease_expires_at <= clock_timestamp())))
+  AND (sqlc.arg(reason) IS DISTINCT FROM 'OVERLAP' OR EXISTS (
+      SELECT 1 FROM scheduled_task_runs AS sibling
+      WHERE sibling.task_id = r.task_id AND sibling.id <> r.id
+        AND sibling.status = 'RUNNING' AND sibling.lease_expires_at > clock_timestamp()
+  ))
+RETURNING r.*;
 
 -- name: SchedulerRunMarkTask :exec
 UPDATE scheduled_tasks
@@ -92,7 +97,15 @@ VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (execution_key) DO NOTHING;
 
 -- name: SchedulerRunDelete :exec
-DELETE FROM scheduled_task_runs WHERE id = $1;
+WITH retained AS (
+    INSERT INTO scheduled_task_execution_tombstones (execution_key, run_id, task_id, terminal_status, completed_at, created_at)
+    SELECT r.execution_key, r.id, r.task_id, r.status, COALESCE(r.finished_at, r.created_at), clock_timestamp()
+    FROM scheduled_task_runs AS r WHERE r.id = $1
+    ON CONFLICT (execution_key) DO UPDATE SET created_at = clock_timestamp()
+    RETURNING execution_key
+)
+DELETE FROM scheduled_task_runs AS r USING retained
+WHERE r.id = $1 AND r.execution_key = retained.execution_key;
 
 -- name: SchedulerRunCleanBatch :one
 WITH candidates AS MATERIALIZED (
@@ -105,14 +118,14 @@ WITH candidates AS MATERIALIZED (
     LIMIT sqlc.arg(batch_size)::integer
     FOR UPDATE SKIP LOCKED
 ), tombstoned AS (
-    INSERT INTO scheduled_task_execution_tombstones (execution_key, run_id, task_id, terminal_status, completed_at)
-    SELECT execution_key, id, task_id, status, completed_at FROM candidates
-    ON CONFLICT (execution_key) DO NOTHING
+    INSERT INTO scheduled_task_execution_tombstones (execution_key, run_id, task_id, terminal_status, completed_at, created_at)
+    SELECT execution_key, id, task_id, status, completed_at, clock_timestamp() FROM candidates
+    ON CONFLICT (execution_key) DO UPDATE SET created_at = clock_timestamp()
     RETURNING execution_key
 ), deleted AS (
     DELETE FROM scheduled_task_runs AS r
-    USING candidates, (SELECT count(*) FROM tombstoned) AS barrier
-    WHERE r.id = candidates.id
+    USING tombstoned
+    WHERE r.execution_key = tombstoned.execution_key
     RETURNING r.id
 )
 SELECT count(*)::bigint FROM deleted;

@@ -1,15 +1,15 @@
 # 后端修复方案
 
-**基线**　`32ddff3`　**状态**　已复现 9 项，修复待实施。编号对应上轮复查报告。原有 [27 项实施计划](backend-implementation-plan.md) 和 W1 浏览器验收结果保留。
+**复查基线**　`32ddff3`　**修复起点**　`f2b0f8d`　**状态**　9/9 项修复完成，本地验收通过，尚未发布。原有 [27 项实施计划](backend-implementation-plan.md) 和 W1 浏览器验收结果保留。
 
-建议分两批交付。第一批先处理任务漏跑、下载中断、审计明细丢失和菜单入口消失。第二批处理需要特殊时区、进程中断、并发更新或历史恢复才会触发的情况。两批均沿用现有表结构、路由、成功响应和权限码，预计无需数据库迁移。
+下表保留原计划的批次编号。两批改动已在同一个候选版本中整体验收，沿用现有表结构、路由、成功响应和权限码，无需数据库迁移。详见[验收记录](#verification)。
 
 | 批次 | 调度 | 文件 | 账户、授权与审计 |
 | --- | --- | --- | --- |
 | 第一批 | 1 纠正重叠判断 | 2 慢速下载 | 3 保全授权审计，4 校验菜单移父 |
 | 第二批 | 5 回拨去重，8 保留到期执行，9 延长历史去重保护 | 6 中断后恢复分片 | 7 统一个人资料的授权快照 |
 
-三个模块可以并行实施。调度模块先做 1 再做 9，统一处理运行终态和去重记录。先做 5 再做 8，两项共用 Cron 计算逻辑。每项先加入能失败的正式回归测试，再修代码，最后核对相邻场景。
+调度模块的第 1、9 项共用运行终态和去重记录，第 5、8 项共用 Cron 计算逻辑。下文保留原始现象和验收条件。
 
 ## 第一批
 
@@ -29,7 +29,7 @@
 
 **现象**　按 256 KiB/s 下载 12,582,939 字节，服务先发 200，再因全局 30 秒写期限中断。两次复现分别收到 9,119,288 和 9,592,312 字节。
 
-**改动**　[下载处理](../server/internal/modules/files/routes.go)、[请求取消参考](../server/internal/modules/files/http.go)、[API 关闭流程](../server/cmd/api/main.go)。
+**改动**　[下载入口](../server/internal/modules/files/routes.go)、[分块传输](../server/internal/modules/files/download.go)、[请求取消参考](../server/internal/modules/files/http.go)、[API 关闭流程](../server/cmd/api/main.go)。
 
 1. 仅在鉴权、归属检查和打开文件成功后覆盖下载响应的写期限，首次设置放在提交 200 前。保留普通 API 的读写期限、上传专用期限和现有响应头。
 2. 用固定大小缓冲区分块传输，严格限制为文件声明长度。用 `http.ResponseController` 把 30 秒作为连续写入无进展的上限。通过 Gin 写出内容，取得底层 `FlushError` 的结果，成功写入并刷新后再续期。处理短写、刷新失败和客户端断开，响应已开始时仅终止流并记录传输结果，避免混入 JSON。
@@ -37,7 +37,7 @@
 
 **验收**　真实 TCP 客户端持续限速超过 30 秒仍收到完整内容，核对字节数和摘要。另测完全停读产生背压、主动取消、关闭服务、复用连接上的下一请求和普通 API 超时。直连与经代理各测一次。
 
-**范围**　本批维持 200 全量下载，暂不增加 Range、206 或 416。现有[私有图片请求](../web/src/api/services/fileService.ts)还受 [Axios 50 秒总超时](../web/src/api/apiClient.ts)约束。若该调用需要支持超过 50 秒的下载，只调整该调用的超时和取消逻辑，保留客户端全局默认值。
+**范围**　本批维持 200 全量下载，暂不增加 Range、206 或 416。[私有图片请求](../web/src/api/services/fileService.ts)单独使用 60 秒无进度超时。[头像组件](../web/src/components/upload/use-private-avatar.ts)在切换用户、变更图片或卸载时取消旧请求。[Axios 全局默认值](../web/src/api/apiClient.ts)仍为 50 秒。
 
 ### 3. 完整保存角色授权审计
 
@@ -53,7 +53,7 @@
 
 ### 4. 移动菜单前检查已有角色能否访问新父级
 
-**建议的产品行为**　新父级缺少授权时返回 409，提示“部分角色尚未获授目标父级菜单，请先调整角色授权后再移动”。不自动为任何角色增加访问范围，也不自动删除原父级授权。
+**冲突处理**　新父级缺少授权时返回 409，提示“部分角色尚未获授目标父级菜单，请先调整角色授权后再移动”。不自动为任何角色增加访问范围，也不自动删除原父级授权。
 
 **改动**　[菜单写入](../server/internal/modules/iam/menu/service.go)、[菜单 SQL](../server/db/queries/menu.sql)、[角色授权校验](../server/internal/modules/iam/role/validate.go)。
 
@@ -75,7 +75,7 @@
 
 ### 6. 进程中断后立即恢复可确认的分片
 
-**改动**　[存储发布](../server/internal/platform/filestore/store.go)、[分片上传与合并](../server/internal/modules/files/upload.go)、[后台清理](../server/internal/modules/files/cleanup.go)。
+**改动**　[存储发布](../server/internal/platform/filestore/store.go)、[硬链接恢复](../server/internal/platform/filestore/recovery.go)、[分片上传与合并](../server/internal/modules/files/upload.go)、[后台清理](../server/internal/modules/files/cleanup.go)。
 
 1. 保留现有硬链接发布的不可覆盖特性。在 `withUpload` 校验所有者、会话和锁之后，进度查询、同索引重传和直接合并共用恢复逻辑，支持修复部署前已经留下的文件。
 2. 仅当正式分片是合法普通文件、大小符合预期且链接数恰为 2 时才查找临时名。仅在私有根目录内按批查找合法的 `temp-UUID` 普通文件，用 `os.SameFile` 确认两者指向同一文件。删除前复查，仅解除匹配的临时名。再确认正式文件未变、链接数为 1，并同步目录。若清理进程已移除临时名，复查正式文件后再继续。
@@ -111,28 +111,31 @@
 
 ## 回归测试与交付
 
-上次的 11 个临时用例对应 9 项问题。将场景迁入模块测试和真实进程测试，正式测试不能依赖临时目录或本地复现包。以下断言需要适应新行为。
+<a id="verification"></a>
+### 验收记录
 
-| 项目 | 原临时用例 | 正式验收重点 |
-| --- | --- | --- |
-| 1 | `TestReviewVersionConflictDB` | 从“未被跳过”加强到原运行最终成功且调用一次 |
-| 2 | `TestReviewSlowDownload` | 保留真实限速和完整性校验，另以可缩短的超时验证停读 |
-| 3 | `TestReviewAuditDB` | 除 JSON 合法性，还要比对完整 ID 集合及脱敏结果 |
-| 4 | `TestReviewMoveMenu` | 分别验证缺授权时 409 和补齐后 200 |
-| 5 | `TestReviewFallRestart`、`TestReviewCatchUpDB` | 同时核对预览、补跑次数和下次游标 |
-| 6 | `TestReviewLinkCrashState` | 各入口独立恢复，在重试前不手动删除临时名 |
-| 7 | `TestReviewProfileSnapshot` | 原测试监听旧菜单查询，改为监测新授权查询，确认并发提交确实发生 |
-| 8 | `TestReviewSparse`、`TestReviewSparseDB` | 解析器仍报告搜索超限，Worker 必须保留本次投递并能恢复 |
-| 9 | `TestReviewOldTombstone` | 覆盖单删、批清、并发清理和保留期边界 |
+2026-12-31 在本地运行 `make sqlc`、`make check`、`GO_WEB_CONTRACT_STRICT=1 make test-contract`、`make test-web-contract` 和 `make web-check`，全部通过。101 条目标路由全部匹配，前端 12 项测试通过，Vite 生产构建通过。对照 11 个临时复现用例，正式回归覆盖下列场景，无需外部复现包。
 
-### 每批合并前
+| 项目 | 正式用例与结果 |
+| --- | --- |
+| 1 | [编辑冲突与租约](../server/internal/modules/scheduler/worker/overlap_integration_test.go)验证编辑 409 回滚后一次对账恢复原运行，调用一次。编辑成功、重复投递、锁与租约分别丢失的行为符合预期。 |
+| 2 | [真实进程](../server/test/e2e/file_restart_test.go)以 256 KiB/s 直连和经 Go 反向代理下载，均约 48 秒收齐 12,582,939 字节，SHA-256 一致。[传输测试](../server/internal/modules/files/download_test.go)覆盖停读、断开、关闭、短写、刷新失败、连接复用和普通接口超时。 |
+| 3 | [授权日志](../server/internal/modules/iam/role/http_integration_test.go)核对实际授权、数据库及日志 API 的 100 个权限和 103 个菜单 ID，含两级自动补齐的祖先。[审计测试](../server/internal/shared/auditwrite/writer_test.go)覆盖多字节、脱敏和 2,000 字符边界。 |
+| 4 | [菜单事务](../server/internal/modules/iam/menu/integration_test.go)验证按角色校验整棵子树、冲突回滚、并发授权、补齐后移动和两种导航响应。[Chrome](../web/tests/browser.mjs)验证 409 提示及刷新后原树不变。 |
+| 5 | [预览](../server/internal/modules/scheduler/core/cron_test.go)覆盖纽约、豪勋爵岛和上海。[补跑](../server/internal/modules/scheduler/worker/schedule_integration_test.go)从纽约第二段 01:10 恢复，仅执行一次，下一游标为次日 06:30 UTC。 |
+| 6 | [独立入口](../server/internal/modules/files/upload_recovery_integration_test.go)验证重开后查进度、同内容与冲突重传、直接合并。[存储测试](../server/internal/platform/filestore/recovery_test.go)覆盖来源不明的链接、取消、清理竞争、分批扫描和目录同步失败。真实 API 重启后也验证了残留双链接恢复。 |
+| 7 | [资料快照](../server/internal/modules/iam/auth/profile_integration_test.go)在授权查询前后分别由另一连接提交，PUT 只返回对应的完整版本，后续 GET 返回新授权，资料和一次成功审计均已提交。 |
+| 8 | [稀疏调度](../server/internal/modules/scheduler/worker/schedule_integration_test.go)在搜索超限时保留到期运行和唯一事件，重启与重投未重复创建。模拟时钟推进后游标恢复至 2056-02-29，写入失败整笔回滚。 |
+| 9 | [保留期边界](../server/internal/modules/scheduler/worker/retention_integration_test.go)验证单删和批清重置保护期、并发清理跳锁、事务回滚、旧游标恢复，满 30 天仍受保护，再过 1 微秒可清理。 |
 
-1. 修改 SQL 后运行 `make sqlc` 并检查生成差异。运行 `make check`、`GO_WEB_CONTRACT_STRICT=1 make test-contract` 和 `make test-web-contract`。若修改前端调用或提示，再运行 `make web-check`。
-2. 按 [README 集成测试说明](../README.md#集成测试) 复用已有 PostgreSQL 和 Redis，使用独立测试库、临时 schema 和隔离队列。运行 `make test-integration` 和 `make test-browser`，核对相关场景实际执行、无跳过。原 195 项顶层测试及 8 个 Chrome 场景作为历史基线，新增场景另列。
-3. 在隔离环境用两个 Worker 验证并发，演练停机、重启、版本回退。确认旧消息仍可消费，原有运行 ID 和执行键保持不变，回退版本能读取两批产生的数据。
+按照 [README](../README.md#集成测试) 复用 PostgreSQL 专用库、随机 schema 和 Redis 9、10 的隔离前缀。`make test-integration` 启用竞态检测，44 个包、217 项顶层测试通过，跳过 0 项。原有 195 项基础上新增调度 7 项、文件与请求日志 10 项、账户授权与审计 5 项。`make test-browser` 的原有 8 个场景和新增菜单冲突场景均通过。
+
+[进程演练](../server/test/e2e/scheduler_test.go)使用 `f2b0f8d` 构建的旧 API 创建任务，切换至候选 API 和两个 Worker 执行。停机后用旧 API 与 Worker 消费候选版本留下的待执行任务并读取定时执行结果，核对运行 ID、执行键、队列任务 ID、尝试次数和节点释放。复跑时将 `GO_WEB_TEST_PREVIOUS_BIN` 指向包含旧版 `api`、`worker` 的绝对目录，运行 `make test-integration`。省略该变量时执行同版本重启测试。
+
+本机已用 `make image-offline` 构建候选镜像 `go-web-server:fix9-f2b0f8d` 和回退镜像 `go-web-server:baseline-f2b0f8d`。上述演练使用本机二进制。镜像未推送，未变更线上实例。
 
 ### 发布与回退
 
-- **存量核查**　上线前只读统计异常授权、不可解析的历史审计和可疑跳过记录。已跳过任务要核查副作用后再决定是否补跑，禁止依据 `OVERLAP` 批量重放。已经消失的去重记录和审计明细无法凭当前状态可靠重建。
+- **存量核查**　[只读核查脚本](../deploy/backend-fix-preflight.sql)在本机开发库返回 0 组缺祖先授权、0 条无法解析的审计参数或结果、0 条重叠跳过记录。上线前需对目标库另行运行 `psql -X -v ON_ERROR_STOP=1 -f deploy/backend-fix-preflight.sql`，用正常授权流程修复缺失项。已跳过任务要核查副作用后再决定是否补跑，禁止依据 `OVERLAP` 批量重放。已经消失的去重记录和审计明细无法凭当前状态可靠重建。
 - **发布**　按[现有部署配置](../deploy/compose.yaml)为每批保留版本化镜像，API 和 Worker 使用同一版本。优雅停止旧实例并确认节点释放，尽量缩短不同版本 Worker 并存时间。验证就绪探针、一次手动任务、一次正常授权和一个文件的完整下载。
 - **异常处理**　跟踪下载中断、排队时长、重叠跳过、计划同步失败和菜单冲突。如出现新的重复执行、授权与审计不一致或文件损坏，暂停发布，保留现场记录并将 API 和 Worker 一起回退至上一批已验证镜像。保留数据库、队列及上传卷。回退不会撤销已执行的任务或恢复已丢失的数据。

@@ -246,6 +246,38 @@ func (q *Queries) MenuLockTree(ctx context.Context) error {
 	return err
 }
 
+const menuMoveMissingGrants = `-- name: MenuMoveMissingGrants :one
+WITH RECURSIVE subtree AS (
+    SELECT m.id FROM menus m WHERE m.id = $2
+    UNION
+    SELECT m.id FROM menus m JOIN subtree s ON m.parent_id = s.id
+), affected_roles AS (
+    SELECT DISTINCT rm.role_id FROM role_menus rm JOIN subtree s ON s.id = rm.menu_id
+)
+SELECT EXISTS (
+    SELECT 1
+    FROM affected_roles r
+    WHERE EXISTS (
+        SELECT 1 FROM unnest($1::bigint[]) AS ancestor(id)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM role_menus rm WHERE rm.role_id = r.role_id AND rm.menu_id = ancestor.id
+        )
+    )
+)
+`
+
+type MenuMoveMissingGrantsParams struct {
+	AncestorIds []int64 `json:"ancestor_ids"`
+	MenuID      int64   `json:"menu_id"`
+}
+
+func (q *Queries) MenuMoveMissingGrants(ctx context.Context, arg MenuMoveMissingGrantsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, menuMoveMissingGrants, arg.AncestorIds, arg.MenuID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const menuUpdate = `-- name: MenuUpdate :one
 UPDATE menus
 SET parent_id = CASE WHEN $1::boolean THEN $2::bigint ELSE parent_id END,

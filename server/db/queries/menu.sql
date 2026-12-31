@@ -49,6 +49,25 @@ WITH RECURSIVE ancestors AS (
 )
 SELECT a.id, a.parent_id FROM ancestors a;
 
+-- name: MenuMoveMissingGrants :one
+WITH RECURSIVE subtree AS (
+    SELECT m.id FROM menus m WHERE m.id = sqlc.arg(menu_id)
+    UNION
+    SELECT m.id FROM menus m JOIN subtree s ON m.parent_id = s.id
+), affected_roles AS (
+    SELECT DISTINCT rm.role_id FROM role_menus rm JOIN subtree s ON s.id = rm.menu_id
+)
+SELECT EXISTS (
+    SELECT 1
+    FROM affected_roles r
+    WHERE EXISTS (
+        SELECT 1 FROM unnest(sqlc.arg(ancestor_ids)::bigint[]) AS ancestor(id)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM role_menus rm WHERE rm.role_id = r.role_id AND rm.menu_id = ancestor.id
+        )
+    )
+);
+
 -- name: MenuLockTree :exec
 SELECT pg_advisory_xact_lock(hashtextextended('menus-tree', 0));
 

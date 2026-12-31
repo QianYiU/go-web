@@ -33,7 +33,10 @@ var (
 	temp   = regexp.MustCompile("^temp-" + uuidPattern + "$")
 )
 
-type Store struct{ root *os.Root }
+type Store struct {
+	root    *os.Root
+	syncDir func() error
+}
 
 func Open(directory string) (*Store, error) {
 	dir, err := filepath.Abs(directory)
@@ -54,10 +57,21 @@ func Open(directory string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{root: root}, nil
+	s := &Store{root: root}
+	s.syncDir = s.syncDirectory
+	return s, nil
 }
 
 func (s *Store) Close() error { return s.root.Close() }
+
+func (s *Store) syncDirectory() error {
+	dir, err := s.root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
 
 func (s *Store) Available() (int64, error) {
 	var stat syscall.Statfs_t
@@ -87,7 +101,7 @@ func (s *Store) regular(name string) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+	if !info.Mode().IsRegular() || linkCount(info) != 1 {
 		return nil, os.ErrNotExist
 	}
 	return info, nil
@@ -103,7 +117,7 @@ func (s *Store) Read(name string) (*os.File, error) {
 		return nil, err
 	}
 	info, err := f.Stat()
-	if err != nil || !os.SameFile(before, info) {
+	if err != nil || !os.SameFile(before, info) || linkCount(info) != 1 {
 		f.Close()
 		return nil, os.ErrNotExist
 	}
@@ -221,17 +235,12 @@ func (t *Temporary) Publish(ctx context.Context, name string) error {
 	// identical retransmissions are successful, including after a lost reply.
 	err := t.store.root.Link(t.name, name)
 	if err == nil {
-		if err = t.store.root.Remove(t.name); err != nil {
+		if err = t.store.Remove(t.name); err != nil {
 			return err
 		}
 		t.name = ""
 		// Persist the new directory entry before its database reference.
-		dir, err := t.store.root.Open(".")
-		if err != nil {
-			return err
-		}
-		defer dir.Close()
-		return dir.Sync()
+		return t.store.syncDir()
 	}
 	if !errors.Is(err, os.ErrExist) || !chunk.MatchString(name) {
 		return err
@@ -249,7 +258,10 @@ func (t *Temporary) Publish(ctx context.Context, name string) error {
 	if n != int64(t.Size) || hex.EncodeToString(h.Sum(nil)) != t.Hash {
 		return ErrConflict
 	}
-	return nil
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return t.store.syncDir()
 }
 
 func (s *Store) CopyChunk(ctx context.Context, w io.Writer, name string, size int32) error {
@@ -268,6 +280,8 @@ func (s *Store) CopyChunk(ctx context.Context, w io.Writer, name string, size in
 // Cursor keeps a bounded sweep moving across large volumes.
 type Cursor struct{ dir *os.File }
 
+const scanBatch = 1000
+
 func (c *Cursor) Close() {
 	if c.dir != nil {
 		_ = c.dir.Close()
@@ -277,7 +291,6 @@ func (c *Cursor) Close() {
 
 // Scan visits at most one batch of server-generated, regular files per pass.
 func (s *Store) Scan(ctx context.Context, c *Cursor, visit func(name, uploadID string, temporary bool, mtime time.Time) error) error {
-	const batch = 1000
 	if c.dir == nil {
 		dir, err := s.root.Open(".")
 		if err != nil {
@@ -285,8 +298,8 @@ func (s *Store) Scan(ctx context.Context, c *Cursor, visit func(name, uploadID s
 		}
 		c.dir = dir
 	}
-	entries, err := c.dir.ReadDir(batch)
-	if len(entries) < batch || err != nil {
+	entries, err := c.dir.ReadDir(scanBatch)
+	if len(entries) < scanBatch || err != nil {
 		c.Close()
 	}
 	if err != nil && !errors.Is(err, io.EOF) {

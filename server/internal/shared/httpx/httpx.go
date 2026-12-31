@@ -148,7 +148,7 @@ func Errors(logger *slog.Logger, production bool) gin.HandlerFunc {
 			if mapped.Code >= 500 {
 				level = slog.LevelError
 			}
-			logger.LogAttrs(c.Request.Context(), level, "HTTP error", slog.String("traceId", TraceID(c)), slog.String("method", c.Request.Method), slog.String("path", c.Request.URL.Path), slog.Int("status", mapped.Code))
+			logger.LogAttrs(c.Request.Context(), level, "HTTP error", slog.String("traceId", TraceID(c)), slog.String("method", c.Request.Method), slog.String("path", logPath(c)), slog.Int("status", mapped.Code))
 		}
 		Error(c, mapped)
 	}
@@ -161,7 +161,7 @@ func Recovery(logger *slog.Logger, production bool) gin.HandlerFunc {
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				if logger != nil {
-					logger.ErrorContext(c.Request.Context(), "HTTP panic", "traceId", TraceID(c), "method", c.Request.Method, "path", c.Request.URL.Path)
+					logger.ErrorContext(c.Request.Context(), "HTTP panic", "traceId", TraceID(c), "method", c.Request.Method, "path", logPath(c))
 				}
 				if !c.Writer.Written() {
 					Error(c, FromError(fmt.Errorf("panic"), production))
@@ -172,6 +172,14 @@ func Recovery(logger *slog.Logger, production bool) gin.HandlerFunc {
 		}()
 		c.Next()
 	}
+}
+
+// Private downloads must not expose the stored file name in request logs.
+func logPath(c *gin.Context) string {
+	if strings.HasSuffix(c.FullPath(), "/:fileName") {
+		return c.FullPath()
+	}
+	return c.Request.URL.Path
 }
 
 // AccessLog records only method, path, status, duration and trace ID.
@@ -188,7 +196,7 @@ func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 		} else if c.Writer.Status() >= 400 {
 			level = slog.LevelWarn
 		}
-		logger.LogAttrs(c.Request.Context(), level, "HTTP request", slog.String("traceId", TraceID(c)), slog.String("method", c.Request.Method), slog.String("path", c.Request.URL.Path), slog.Int("status", c.Writer.Status()), slog.Duration("duration", time.Since(start)))
+		logger.LogAttrs(c.Request.Context(), level, "HTTP request", slog.String("traceId", TraceID(c)), slog.String("method", c.Request.Method), slog.String("path", logPath(c)), slog.Int("status", c.Writer.Status()), slog.Duration("duration", time.Since(start)))
 	}
 }
 

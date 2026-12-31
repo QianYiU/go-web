@@ -14,6 +14,10 @@ import (
 	"time"
 
 	"go-web/server/internal/api"
+	"go-web/server/internal/db"
+	"go-web/server/internal/modules/iam/account"
+	"go-web/server/internal/modules/iam/auth"
+	"go-web/server/internal/modules/iam/role"
 	"go-web/server/internal/platform/cache"
 	"go-web/server/internal/platform/config"
 	"go-web/server/internal/platform/store"
@@ -30,6 +34,145 @@ type testLimiter struct{}
 
 func (testLimiter) Allow(context.Context, string, string, int64, time.Duration, time.Duration) (cache.RateLimitResult, error) {
 	return cache.RateLimitResult{}, nil
+}
+
+func TestMenuMoveRequiresAncestorGrantsPostgres(t *testing.T) {
+	pool := testutil.NewPostgres(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users(id,email,username,password_hash) VALUES
+		(1,'owner@example.org','owner','hash'),(2,'reader@example.org','reader','hash');
+		INSERT INTO auth_sessions(id,user_id,expires_at,expiration_mode) VALUES
+		('00000000-0000-4000-8000-000000000001',1,now()+interval '1 day','fixed'),
+		('00000000-0000-4000-8000-000000000002',2,now()+interval '1 day','fixed');
+		INSERT INTO roles(id,name,code,system_key,status) VALUES
+		(1,'owner','owner','super_admin',1),(2,'reader','reader',NULL,1),
+		(3,'inactive','inactive',NULL,0),(4,'other','other',NULL,1);
+		INSERT INTO user_roles(user_id,role_id) VALUES (1,1),(2,2),(2,4);
+		INSERT INTO permissions(id,name,code) VALUES (1,'move','menu:update'),(2,'assign','role:assign-access');
+		INSERT INTO role_permissions(role_id,permission_id) VALUES (1,1),(1,2);
+		INSERT INTO menus(id,parent_id,name,code,type) VALUES
+		(10,NULL,'A','a',0),(11,10,'C','c',1),(12,11,'D','d',2),
+		(20,NULL,'Target root','target-root',0),(21,20,'B','b',1);
+		INSERT INTO role_menus(role_id,menu_id) VALUES
+		(2,10),(2,11),(2,12),(3,12),(3,21),(4,20),(4,21);
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Config{HTTP: config.HTTP{APIPrefix: "api"}}
+	s, ids := store.New(pool), new(testIDs)
+	writer := auditwrite.New(s, ids)
+	policy := security.New(s, writer)
+	accounts := account.New(s, ids, nil, writer)
+	authn := auth.New(cfg, s, accounts, policy, nil, writer, ids, nil)
+	router, err := api.NewRouter(cfg, api.Dependencies{
+		CheckDatabase: pool.Ping, Limiter: testLimiter{}, Audit: writer,
+		Authenticate: func(ctx context.Context, token string) (api.Actor, error) {
+			id, _ := strconv.ParseInt(token, 10, 64)
+			return policy.Current(ctx, id, "00000000-0000-4000-8000-00000000000"+token)
+		},
+	}, New(s, policy, ids).Register, role.New(s, policy, ids).Register, authn.Register)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(token, method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, method, "/api"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		return res
+	}
+	want := func(res *httptest.ResponseRecorder, status int) any {
+		t.Helper()
+		var envelope struct {
+			Data any
+		}
+		if res.Code != status || json.Unmarshal(res.Body.Bytes(), &envelope) != nil {
+			t.Fatalf("expected %d, got %d %s", status, res.Code, res.Body.String())
+		}
+		return envelope.Data
+	}
+	const move = `{"parentId":"21","name":"Moved C"}`
+	before := want(request("2", "GET", "/menu", ""), 200)
+	conflict := request("1", "PUT", "/menu/11", move)
+	want(conflict, 409)
+	if !strings.Contains(conflict.Body.String(), "部分角色尚未获授目标父级菜单，请先调整角色授权后再移动") {
+		t.Fatalf("unexpected menu conflict: %s", conflict.Body.String())
+	}
+	var original bool
+	err = pool.QueryRow(ctx, `
+		SELECT (SELECT parent_id=10 AND name='C' FROM menus WHERE id=11)
+		AND (SELECT array_agg(menu_id ORDER BY menu_id)=ARRAY[10,11,12]::bigint[] FROM role_menus WHERE role_id=2)
+	`).Scan(&original)
+	if err != nil || !original || !reflect.DeepEqual(want(request("2", "GET", "/menu", ""), 200), before) {
+		t.Fatalf("conflict changed tree or grants: %v, %v", original, err)
+	}
+
+	// Effective user grants came from two roles. The affected role needs the
+	// ancestors itself, and adding B through role assignment also grants its root.
+	want(request("1", "PUT", "/role/2/access", `{"menuIds":["12","21"]}`), 200)
+	// A disabled, unassigned role holds only a descendant within the moved
+	// subtree. B is insufficient since that role does not hold B's root.
+	want(request("1", "PUT", "/menu/11", move), 409)
+	want(request("1", "PUT", "/menu/11", `{"parentId":"10","caption":"same parent"}`), 200)
+	want(request("1", "PUT", "/menu/11", `{"parentId":"","caption":"empty parent"}`), 200)
+	want(request("1", "PUT", "/menu/11", `{"caption":"omitted parent"}`), 200)
+
+	// Delay the last missing grant in another connection. A waiting move must
+	// validate against the committed grant after acquiring the policy lock.
+	holder, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(context.Background())
+	if err := db.New(holder).SecurityLockPolicy(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.Exec(ctx, "INSERT INTO role_menus(role_id,menu_id) VALUES (3,20)"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- request("1", "PUT", "/menu/11", move) }()
+	for {
+		var waiting bool
+		err := holder.QueryRow(ctx, `SELECT EXISTS (
+			SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted
+			AND pg_backend_pid()=ANY(pg_blocking_pids(pid))
+		)`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case res := <-done:
+			t.Fatalf("menu move escaped the policy lock: %d %s", res.Code, res.Body.String())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want(<-done, 200)
+	tree := want(request("2", "GET", "/menu", ""), 200).([]any)
+	me := want(request("2", "GET", "/auth/me?includeAccess=true", ""), 200).(map[string]any)
+	if !reflect.DeepEqual(tree, me["menu"]) || len(tree) != 2 {
+		t.Fatalf("inconsistent navigation: %v, %v", tree, me["menu"])
+	}
+	branch := tree[1].(map[string]any)["children"].([]any)[0].(map[string]any)
+	child := branch["children"].([]any)[0].(map[string]any)
+	if tree[1].(map[string]any)["id"] != "20" || branch["id"] != "21" || child["id"] != "11" ||
+		child["name"] != "Moved C" || child["children"].([]any)[0].(map[string]any)["id"] != "12" {
+		t.Fatalf("moved subtree is missing from navigation: %v", tree)
+	}
+	root := want(request("1", "PUT", "/menu/11", `{"parentId":null}`), 200).(map[string]any)
+	if root["parentId"] != nil {
+		t.Fatalf("explicit null failed to move the submenu to root: %v", root)
+	}
 }
 
 func TestPostgresMenuHTTP(t *testing.T) {

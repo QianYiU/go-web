@@ -19,6 +19,11 @@ UPDATE scheduled_tasks
 SET next_run_at = sqlc.narg(next_run_at), sync_status = 'SYNCED', updated_at = clock_timestamp()
 WHERE id = sqlc.arg(id) AND version = sqlc.arg(version);
 
+-- name: SchedulerWorkerDeferNext :exec
+UPDATE scheduled_tasks
+SET next_run_at = NULL, sync_status = 'FAILED', updated_at = clock_timestamp()
+WHERE id = sqlc.arg(id) AND version = sqlc.arg(version) AND status = 1 AND next_run_at IS NOT NULL;
+
 -- name: SchedulerWorkerEvents :many
 SELECT id FROM scheduled_task_outbox
 WHERE (status IN ('PENDING', 'FAILED') AND available_at <= statement_timestamp())
@@ -68,7 +73,9 @@ DELETE FROM scheduled_task_outbox WHERE id IN (
 );
 
 -- name: SchedulerWorkerCleanTombstones :execrows
-DELETE FROM scheduled_task_execution_tombstones WHERE execution_key IN (
+DELETE FROM scheduled_task_execution_tombstones AS expired
+WHERE expired.created_at < statement_timestamp() - sqlc.arg(retention_days)::integer * interval '1 day'
+AND expired.execution_key IN (
     SELECT t.execution_key FROM scheduled_task_execution_tombstones AS t
     WHERE t.created_at < statement_timestamp() - sqlc.arg(retention_days)::integer * interval '1 day'
     ORDER BY t.created_at, t.execution_key LIMIT sqlc.arg(batch_size)::integer

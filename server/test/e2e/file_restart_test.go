@@ -9,6 +9,9 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"go-web/server/internal/platform/filestore"
 	"go-web/server/internal/testutil"
 )
 
@@ -29,7 +33,7 @@ func TestFileUploadResumesAcrossAPIProcesses(t *testing.T) {
 	}
 	pool := testutil.NewPostgres(t)
 	prefix, redis := testutil.ProcessRedis(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	dir := t.TempDir()
 	env := []string{
@@ -49,7 +53,7 @@ func TestFileUploadResumesAcrossAPIProcesses(t *testing.T) {
 		t.Fatal("seed", err)
 	}
 
-	const chunkSize = 64 << 10
+	const chunkSize = 7 << 20
 	host := "127.0.0.1:" + freePort(t)
 	base := "http://" + host
 	apiEnv := []string{
@@ -122,7 +126,7 @@ func TestFileUploadResumesAcrossAPIProcesses(t *testing.T) {
 	}
 
 	const fileName = "resume.txt"
-	content := append(bytes.Repeat([]byte{'a'}, chunkSize), []byte("second chunk after restart\n")...)
+	content := append(bytes.Repeat([]byte{'a'}, chunkSize), bytes.Repeat([]byte{'b'}, (5<<20)+27)...)
 	sum := sha256.Sum256(content)
 	digest := hex.EncodeToString(sum[:])
 	declaration := map[string]any{"fileName": fileName, "fileSize": len(content), "fileHash": digest}
@@ -171,6 +175,13 @@ func TestFileUploadResumesAcrossAPIProcesses(t *testing.T) {
 
 	first()
 	assertNoNodeOwner()
+	// Recreate the on-disk state after linking a staged chunk but before
+	// unlinking its temporary name. No in-memory state survives the restart.
+	volume := filepath.Join(dir, "uploads")
+	temporary := filepath.Join(volume, "temp-"+uuid.NewString())
+	if err := os.Link(filepath.Join(volume, filestore.ChunkName(initial.UploadID, 0)), temporary); err != nil {
+		t.Fatal(err)
+	}
 	client.CloseIdleConnections()
 	second := startProcess(t, &client, cmd("api", apiEnv...), base+"/api/health/readiness")
 	defer second()
@@ -180,6 +191,9 @@ func TestFileUploadResumesAcrossAPIProcesses(t *testing.T) {
 	postJSON("/api/file/upload/check", declaration, &resumed, http.StatusCreated)
 	if !resumed.NeedUpload || resumed.UploadID != initial.UploadID || resumed.ChunkSize != chunkSize || resumed.ChunkTotal != 2 || !slices.Equal(resumed.Uploaded, []int{0}) {
 		t.Fatalf("upload did not resume at chunk 1: %+v", resumed)
+	}
+	if _, err := os.Lstat(temporary); !os.IsNotExist(err) {
+		t.Fatal("staging link survived progress check", err)
 	}
 	sendChunk(1, content[chunkSize:])
 	var merged struct {
@@ -196,6 +210,59 @@ func TestFileUploadResumesAcrossAPIProcesses(t *testing.T) {
 	if downloaded := request(http.MethodGet, merged.URL, "", nil, http.StatusOK); !bytes.Equal(downloaded, content) {
 		t.Fatal("downloaded bytes differ from the original upload")
 	}
+	t.Run("slow download", func(t *testing.T) {
+		target, err := url.Parse(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy := httptest.NewServer(httputil.NewSingleHostReverseProxy(target))
+		t.Cleanup(proxy.Close)
+		for name, endpoint := range map[string]string{"direct": base, "proxy": proxy.URL} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				checkSlowDownload(t, ctx, endpoint+merged.URL, token, len(content), digest)
+			})
+		}
+	})
 	second()
 	assertNoNodeOwner()
+}
+
+// Read at 256 KiB/s so a complete transfer exceeds the API's 30s write timeout.
+func checkSlowDownload(t *testing.T, ctx context.Context, endpoint, token string, size int, digest string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	client := http.Client{Timeout: 90 * time.Second}
+	defer client.CloseIdleConnections()
+	start := time.Now()
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 || res.ContentLength != int64(size) {
+		t.Fatalf("status %d, length %d", res.StatusCode, res.ContentLength)
+	}
+	hash := sha256.New()
+	total := 0
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := res.Body.Read(buf)
+		hash.Write(buf[:n])
+		total += n
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("interrupted at %d/%d bytes: %v", total, size, err)
+		}
+		time.Sleep(time.Until(start.Add(time.Duration(total) * time.Second / (256 << 10))))
+	}
+	if total != size || hex.EncodeToString(hash.Sum(nil)) != digest || time.Since(start) <= 30*time.Second {
+		t.Fatalf("bad download: %d bytes, sha256=%x, elapsed=%s", total, hash.Sum(nil), time.Since(start))
+	}
 }

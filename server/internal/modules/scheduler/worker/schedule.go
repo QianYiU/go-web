@@ -67,6 +67,16 @@ func setNext(ctx context.Context, q *db.Queries, task db.ScheduledTask) error {
 			return err
 		}
 		at, err := schedule.Next(now.Time)
+		if errors.Is(err, core.ErrSearchLimit) {
+			// Only a locked due occurrence can enter this state. Commit its
+			// snapshot and let reconciliation retry the missing cursor quietly.
+			if task.NextRunAt.Valid {
+				return q.SchedulerWorkerDeferNext(ctx, db.SchedulerWorkerDeferNextParams{ID: task.ID, Version: task.Version})
+			}
+			if task.SyncStatus == "FAILED" {
+				return nil
+			}
+		}
 		if err != nil {
 			return err
 		}

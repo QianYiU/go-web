@@ -1,10 +1,17 @@
 package role
 
 import (
+	"encoding/json"
 	"reflect"
+	"strconv"
 	"testing"
 
+	"go-web/server/internal/api"
+	"go-web/server/internal/modules/audit"
+	"go-web/server/internal/platform/store"
 	"go-web/server/internal/shared/adminform/admintest"
+	"go-web/server/internal/shared/auditwrite"
+	"go-web/server/internal/shared/security"
 )
 
 func TestRoleHTTPPostgres(t *testing.T) {
@@ -58,4 +65,83 @@ func TestRoleHTTPPostgres(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("role audit classification %v, %v", ok, err)
 	}
+}
+
+type roleAndAuditRoutes struct {
+	role *Service
+	log  *audit.Service
+}
+
+func (r roleAndAuditRoutes) Register(routes *api.Routes) {
+	r.role.Register(routes)
+	r.log.Register(routes)
+}
+
+func TestLargeRoleAssignmentAuditPostgres(t *testing.T) {
+	f := admintest.New(t, func(s *store.Store, policy *security.Policy, ids auditwrite.IDSource) roleAndAuditRoutes {
+		return roleAndAuditRoutes{New(s, policy, ids), audit.New(s, policy, ids)}
+	})
+	ctx := t.Context()
+	if _, err := f.Pool.Exec(ctx, `
+		INSERT INTO roles (id,name,code) VALUES (3,'target','target');
+		INSERT INTO permissions(id,name,code) VALUES (1000,'log view','operation-log:view');
+		INSERT INTO role_permissions(role_id,permission_id) VALUES (1,1000);
+		INSERT INTO permissions(id,name,code)
+		SELECT 1000000000000000000 + n, 'permission', 'test:' || n FROM generate_series(1,100) n;
+		INSERT INTO menus(id,parent_id,name,code,type) VALUES
+		(2000000000000000001,NULL,'parent','parent',0),
+		(2000000000000000002,2000000000000000001,'folder','folder',1),
+		(2000000000000000003,2000000000000000002,'child','child',2);
+		INSERT INTO menus(id,parent_id,name,code,type)
+		SELECT 2000000000000000000 + n, 2000000000000000002, 'child', 'child:' || n, 2 FROM generate_series(4,103) n
+	`); err != nil {
+		t.Fatal(err)
+	}
+	permissionIDs := make([]string, 100)
+	for i := range permissionIDs {
+		permissionIDs[i] = strconv.FormatInt(1_000_000_000_000_000_001+int64(i), 10)
+	}
+	menuIDs := make([]string, 103)
+	for i := range menuIDs {
+		menuIDs[i] = strconv.FormatInt(2_000_000_000_000_000_001+int64(i), 10)
+	}
+	body, err := json.Marshal(map[string][]string{"permissionIds": permissionIDs, "menuIds": menuIDs[2:]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Do(t, "owner", "PUT", "/role/3/access", string(body), 200)
+
+	var stored string
+	var grantedPermissions, grantedMenus []string
+	if err := f.Pool.QueryRow(ctx, `
+		SELECT params,
+		       ARRAY(SELECT permission_id::text FROM role_permissions WHERE role_id=3 ORDER BY permission_id),
+		       ARRAY(SELECT menu_id::text FROM role_menus WHERE role_id=3 ORDER BY menu_id)
+		FROM operation_logs WHERE module='role' AND action='assign-access' AND category='security' AND status=1
+	`).Scan(&stored, &grantedPermissions, &grantedMenus); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(grantedPermissions, permissionIDs) || !reflect.DeepEqual(grantedMenus, menuIDs) {
+		t.Fatalf("unexpected database grants: %v, %v", grantedPermissions, grantedMenus)
+	}
+	check := func(origin, params string) {
+		t.Helper()
+		var detail struct {
+			TargetID               string
+			PermissionIDs, MenuIDs []string
+		}
+		if err := json.Unmarshal([]byte(params), &detail); err != nil {
+			t.Fatalf("%s security audit is invalid JSON (%d bytes): %v", origin, len(params), err)
+		}
+		if detail.TargetID != "3" || !reflect.DeepEqual(detail.PermissionIDs, permissionIDs) || !reflect.DeepEqual(detail.MenuIDs, menuIDs) {
+			t.Fatalf("%s security audit differs from grants: %+v", origin, detail)
+		}
+	}
+	check("database", stored)
+	page := f.Do(t, "owner", "GET", "/operation-log?keyword=role", "", 200).(map[string]any)
+	logs := page["list"].([]any)
+	if len(logs) != 1 {
+		t.Fatalf("unexpected audit API results: %v", logs)
+	}
+	check("log API", logs[0].(map[string]any)["params"].(string))
 }

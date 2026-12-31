@@ -40,9 +40,7 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 		if record.TriggerType == string(core.Manual) {
 			return &httpx.APIError{Code: http.StatusConflict, Message: "Manual task runs are retained to preserve idempotent responses"}
 		}
-		if err := tombstone(ctx, q, record); err != nil {
-			return err
-		}
+		// Deletion starts a fresh protection period, even for old tombstones.
 		return q.SchedulerRunDelete(ctx, id)
 	})
 }

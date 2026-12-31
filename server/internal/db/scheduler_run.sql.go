@@ -92,14 +92,14 @@ WITH candidates AS MATERIALIZED (
     LIMIT $2::integer
     FOR UPDATE SKIP LOCKED
 ), tombstoned AS (
-    INSERT INTO scheduled_task_execution_tombstones (execution_key, run_id, task_id, terminal_status, completed_at)
-    SELECT execution_key, id, task_id, status, completed_at FROM candidates
-    ON CONFLICT (execution_key) DO NOTHING
+    INSERT INTO scheduled_task_execution_tombstones (execution_key, run_id, task_id, terminal_status, completed_at, created_at)
+    SELECT execution_key, id, task_id, status, completed_at, clock_timestamp() FROM candidates
+    ON CONFLICT (execution_key) DO UPDATE SET created_at = clock_timestamp()
     RETURNING execution_key
 ), deleted AS (
     DELETE FROM scheduled_task_runs AS r
-    USING candidates, (SELECT count(*) FROM tombstoned) AS barrier
-    WHERE r.id = candidates.id
+    USING tombstoned
+    WHERE r.execution_key = tombstoned.execution_key
     RETURNING r.id
 )
 SELECT count(*)::bigint FROM deleted
@@ -151,7 +151,15 @@ func (q *Queries) SchedulerRunCount(ctx context.Context, arg SchedulerRunCountPa
 }
 
 const schedulerRunDelete = `-- name: SchedulerRunDelete :exec
-DELETE FROM scheduled_task_runs WHERE id = $1
+WITH retained AS (
+    INSERT INTO scheduled_task_execution_tombstones (execution_key, run_id, task_id, terminal_status, completed_at, created_at)
+    SELECT r.execution_key, r.id, r.task_id, r.status, COALESCE(r.finished_at, r.created_at), clock_timestamp()
+    FROM scheduled_task_runs AS r WHERE r.id = $1
+    ON CONFLICT (execution_key) DO UPDATE SET created_at = clock_timestamp()
+    RETURNING execution_key
+)
+DELETE FROM scheduled_task_runs AS r USING retained
+WHERE r.id = $1 AND r.execution_key = retained.execution_key
 `
 
 func (q *Queries) SchedulerRunDelete(ctx context.Context, id int64) error {
@@ -479,9 +487,14 @@ UPDATE scheduled_task_runs AS r
 SET status = 'SKIPPED', started_at = COALESCE(started_at, statement_timestamp()),
     finished_at = statement_timestamp(), duration_ms = 0, skip_reason = $1,
     lease_token = NULL, lease_expires_at = NULL, heartbeat_at = NULL
-WHERE id = $2
-  AND (status = 'QUEUED' OR (status = 'RUNNING' AND (lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp())))
-RETURNING id, task_id, task_name, handler_key, parameters, trigger_type, status, execution_key, definition_version, attempt_count, lease_token, lease_expires_at, heartbeat_at, recovery_attempted_at, scheduled_at, started_at, finished_at, duration_ms, bull_job_id, output, error_message, error_stack, skip_reason, triggered_by, created_at
+WHERE r.id = $2
+  AND (r.status = 'QUEUED' OR (r.status = 'RUNNING' AND (r.lease_expires_at IS NULL OR r.lease_expires_at <= clock_timestamp())))
+  AND ($1 IS DISTINCT FROM 'OVERLAP' OR EXISTS (
+      SELECT 1 FROM scheduled_task_runs AS sibling
+      WHERE sibling.task_id = r.task_id AND sibling.id <> r.id
+        AND sibling.status = 'RUNNING' AND sibling.lease_expires_at > clock_timestamp()
+  ))
+RETURNING r.id, r.task_id, r.task_name, r.handler_key, r.parameters, r.trigger_type, r.status, r.execution_key, r.definition_version, r.attempt_count, r.lease_token, r.lease_expires_at, r.heartbeat_at, r.recovery_attempted_at, r.scheduled_at, r.started_at, r.finished_at, r.duration_ms, r.bull_job_id, r.output, r.error_message, r.error_stack, r.skip_reason, r.triggered_by, r.created_at
 `
 
 type SchedulerRunSkipParams struct {

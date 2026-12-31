@@ -28,13 +28,19 @@ func TestSchedulerProcesses(t *testing.T) {
 	if bin == "" {
 		t.Skip("run make test-e2e to exercise real processes")
 	}
+	// Use a previous build for a real upgrade/rollback drill when supplied.
+	// The normal suite exercises the same transitions as same-version restarts.
+	previous := os.Getenv("GO_WEB_TEST_PREVIOUS_BIN")
+	if previous == "" {
+		previous = bin
+	}
 	pool := testutil.NewPostgres(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	dir := t.TempDir()
 	prefix, redis := testutil.ProcessRedis(t, core.QueueName)
-	cmd := func(name string, args ...string) *exec.Cmd {
-		c := exec.CommandContext(ctx, filepath.Join(bin, name), args...)
+	cmd := func(build, name string) *exec.Cmd {
+		c := exec.CommandContext(ctx, filepath.Join(build, name))
 		c.Dir = dir
 		c.Env = []string{
 			"DATABASE_URL=" + testutil.PostgresDSN(t, pool), "APP_ENV=production",
@@ -44,7 +50,7 @@ func TestSchedulerProcesses(t *testing.T) {
 		return c
 	}
 	secret := "Retention9-" + uuid.NewString()
-	seed := cmd("seed")
+	seed := cmd(bin, "seed")
 	seed.Env = append(seed.Env, "SEED_SUPER_ADMIN_PASSWORD="+secret, "SEED_SUPER_ADMIN_EMAIL=admin@example.org")
 	if err := seed.Run(); err != nil {
 		t.Fatal("seed", err)
@@ -52,11 +58,15 @@ func TestSchedulerProcesses(t *testing.T) {
 	client := http.Client{Timeout: 4 * time.Second}
 	defer client.CloseIdleConnections()
 	const origin = "https://console.example.org"
-	api := cmd("api")
 	host := "127.0.0.1:" + freePort(t)
 	base := "http://" + host + "/api"
-	api.Env = append(api.Env, "HTTP_ADDR="+host, "CORS_ORIGINS="+origin, "JWT_SECRET="+uuid.NewString(), "JWT_REFRESH_SECRET="+uuid.NewString(), "SWAGGER_ENABLED=false")
-	stopAPI := startProcess(t, &client, api, base+"/health/readiness")
+	apiEnv := []string{"HTTP_ADDR=" + host, "CORS_ORIGINS=" + origin, "JWT_SECRET=" + uuid.NewString(), "JWT_REFRESH_SECRET=" + uuid.NewString(), "SWAGGER_ENABLED=false"}
+	startAPI := func(build string) func() {
+		api := cmd(build, "api")
+		api.Env = append(api.Env, apiEnv...)
+		return startProcess(t, &client, api, base+"/health/readiness")
+	}
+	stopAPI := startAPI(previous)
 	defer stopAPI()
 	preflight, _ := http.NewRequestWithContext(ctx, "OPTIONS", base+"/scheduled-task/1/run", nil)
 	preflight.Header.Set("Origin", origin)
@@ -116,6 +126,8 @@ func TestSchedulerProcesses(t *testing.T) {
 	}
 	tasks := map[string]string{}
 	runs := map[string]string{}
+	type identity struct{ executionKey, jobID string }
+	identities := make(map[string]identity)
 	trigger := func(id string) string {
 		t.Helper()
 		key := uuid.NewString()
@@ -124,6 +136,8 @@ func TestSchedulerProcesses(t *testing.T) {
 		if post() != first {
 			t.Fatal("duplicate manual run")
 		}
+		run := request("GET", "/scheduled-task-run/"+first, "", "", 200)
+		identities[first] = identity{run["executionKey"].(string), run["bullJobId"].(string)}
 		return first
 	}
 	for _, handler := range core.Handlers() {
@@ -132,21 +146,27 @@ func TestSchedulerProcesses(t *testing.T) {
 		tasks[handler.Key] = id
 		runs[handler.Key] = trigger(id)
 	}
-	// The API has committed all four jobs before either worker exists.
-	startWorker := func(node string) func() {
-		worker := cmd("worker")
+	// The previous API has committed all four jobs before either worker exists.
+	stopAPI()
+	stopAPI = startAPI(bin)
+	defer stopAPI()
+	startWorker := func(build, node string) func() {
+		worker := cmd(build, "worker")
 		p := freePort(t)
 		worker.Env = append(worker.Env, "WORKER_HEALTH_PORT="+p, "SNOWFLAKE_WORKER_ID="+node, "SMTP_ENABLED=false")
 		return startProcess(t, &client, worker, "http://127.0.0.1:"+p+"/ready")
 	}
-	first := startWorker("2")
+	first := startWorker(bin, "2")
 	defer first()
-	second := startWorker("4")
+	second := startWorker(bin, "4")
 	defer second()
 	await := func(id string) map[string]any {
 		t.Helper()
 		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(400 * time.Millisecond) {
 			run := request("GET", "/scheduled-task-run/"+id, "", "", 200)
+			if want, ok := identities[id]; ok && (run["id"] != id || run["executionKey"] != want.executionKey || run["bullJobId"] != want.jobID) {
+				t.Fatalf("execution identity changed for run %s", id)
+			}
 			switch run["status"] {
 			case "QUEUED", "RUNNING":
 				continue
@@ -207,7 +227,19 @@ func TestSchedulerProcesses(t *testing.T) {
 		t.Fatal("no scheduled health check at the planned instant")
 	}
 	second()
+	// Leave a current-version job pending, then roll both processes back.
+	// Use a disabled task to keep the test independent of the periodic tick.
+	pending := trigger(tasks[core.CleanupRuns])
 	stopAPI()
+	stopPreviousAPI := startAPI(previous)
+	defer stopPreviousAPI()
+	stopPreviousWorker := startWorker(previous, "2")
+	defer stopPreviousWorker()
+	if await(pending)["retentionDays"] != float64(30) || await(scheduledID)["status"] != "healthy" {
+		t.Fatal("restarted processes could not consume or read current-version jobs")
+	}
+	stopPreviousWorker()
+	stopPreviousAPI()
 	var active int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM snowflake_nodes WHERE owner_token IS NOT NULL").Scan(&active); err != nil || active != 0 {
 		t.Fatal("node release", active, err)

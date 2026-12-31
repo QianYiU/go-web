@@ -174,6 +174,11 @@ func (s *Service) Skip(ctx context.Context, job core.Job, reason string) error {
 		}
 		record, err = q.SchedulerRunSkip(ctx, db.SchedulerRunSkipParams{ID: record.ID, Reason: text(truncateUTF8(reason, 100))})
 		if errors.Is(err, pgx.ErrNoRows) {
+			// A busy advisory lock can belong to an edit. If the conditional
+			// update found no live sibling, leave this delivery for recovery.
+			if reason == "OVERLAP" {
+				return nil
+			}
 			return ErrBusy
 		}
 		if err != nil {

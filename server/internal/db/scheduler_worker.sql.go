@@ -83,7 +83,9 @@ func (q *Queries) SchedulerWorkerClean(ctx context.Context, arg SchedulerWorkerC
 }
 
 const schedulerWorkerCleanTombstones = `-- name: SchedulerWorkerCleanTombstones :execrows
-DELETE FROM scheduled_task_execution_tombstones WHERE execution_key IN (
+DELETE FROM scheduled_task_execution_tombstones AS expired
+WHERE expired.created_at < statement_timestamp() - $1::integer * interval '1 day'
+AND expired.execution_key IN (
     SELECT t.execution_key FROM scheduled_task_execution_tombstones AS t
     WHERE t.created_at < statement_timestamp() - $1::integer * interval '1 day'
     ORDER BY t.created_at, t.execution_key LIMIT $2::integer
@@ -102,6 +104,22 @@ func (q *Queries) SchedulerWorkerCleanTombstones(ctx context.Context, arg Schedu
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const schedulerWorkerDeferNext = `-- name: SchedulerWorkerDeferNext :exec
+UPDATE scheduled_tasks
+SET next_run_at = NULL, sync_status = 'FAILED', updated_at = clock_timestamp()
+WHERE id = $1 AND version = $2 AND status = 1 AND next_run_at IS NOT NULL
+`
+
+type SchedulerWorkerDeferNextParams struct {
+	ID      int64 `json:"id"`
+	Version int32 `json:"version"`
+}
+
+func (q *Queries) SchedulerWorkerDeferNext(ctx context.Context, arg SchedulerWorkerDeferNextParams) error {
+	_, err := q.db.Exec(ctx, schedulerWorkerDeferNext, arg.ID, arg.Version)
+	return err
 }
 
 const schedulerWorkerDue = `-- name: SchedulerWorkerDue :many

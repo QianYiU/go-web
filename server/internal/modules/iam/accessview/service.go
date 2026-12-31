@@ -4,33 +4,33 @@ package accessview
 
 import (
 	"context"
+	"encoding/json"
 
 	"go-web/server/internal/db"
 )
 
-// Load reads grants for an already authenticated user. Pass the profile's
-// repeatable-read transaction to read all parts from the same snapshot.
+// Load reads an authenticated user's grants from a single SQL snapshot.
 func Load(ctx context.Context, q *db.Queries, userID int64) (Relations, error) {
-	roles, err := q.AccessViewRoles(ctx, userID)
+	data, err := q.AccessViewSnapshot(ctx, userID)
 	if err != nil {
 		return Relations{}, err
 	}
-	if len(roles) == 0 {
-		return Relations{Roles: []RelationItem{}, Permissions: []RelationItem{}, Menu: []*Menu{}}, nil
+	var grants struct {
+		Roles       []db.Role
+		Permissions []db.Permission
+		Menus       []db.Menu
 	}
-	permissions, err := q.AccessViewPermissions(ctx, userID)
-	if err != nil {
+	if err := json.Unmarshal(data, &grants); err != nil {
 		return Relations{}, err
 	}
-	menu, err := UserMenu(ctx, q, userID)
-	if err != nil {
-		return Relations{}, err
+	out := Relations{
+		Roles: make([]RelationItem, len(grants.Roles)), Permissions: make([]RelationItem, len(grants.Permissions)),
+		Menu: BuildMenuTree(grants.Menus),
 	}
-	out := Relations{Roles: make([]RelationItem, len(roles)), Permissions: make([]RelationItem, len(permissions)), Menu: menu}
-	for i, r := range roles {
+	for i, r := range grants.Roles {
 		out.Roles[i] = item(r.ID, r.Name, r.Code, r.Status, r.Desc, r.CreatedAt, r.UpdatedAt)
 	}
-	for i, p := range permissions {
+	for i, p := range grants.Permissions {
 		out.Permissions[i] = item(p.ID, p.Name, p.Code, p.Status, p.Desc, p.CreatedAt, p.UpdatedAt)
 	}
 	return out, nil

@@ -112,6 +112,31 @@ async function moveToRoot(page, kind, parent) {
 	console.log(`PASS ${kind} moved to root`);
 }
 
+async function menuMoveConflict(page) {
+	await navigate(page, "/management/system/menu");
+	const dashboard = row(page, "Dashboard").first();
+	const id = await dashboard.getAttribute("data-row-key");
+	await button(dashboard, "Edit menu").click();
+	const dialog = page.getByRole("dialog");
+	await dialog.locator(".ant-select").click();
+	await dialog
+		.locator(".ant-select-tree-title")
+		.filter({ hasText: /^用户$/ })
+		.click();
+	const path = `/api/menu/${id}`;
+	const [response] = await Promise.all([
+		page.waitForResponse((r) => r.url().endsWith(path) && r.request().method() === "PUT"),
+		button(dialog, "Save").click(),
+	]);
+	assert.equal(response.status(), 409);
+	assert.equal(errors.pop(), `409 ${path}`);
+	await page.getByText(/部分角色尚未获授目标父级菜单，请先调整角色授权后再移动/).waitFor();
+	await button(dialog, "Cancel").click();
+	await page.reload({ waitUntil: "domcontentloaded" });
+	assert.match(await dashboard.getAttribute("class"), /ant-table-row-level-0/);
+	console.log("PASS menu move conflict keeps the original tree and shows the grant warning");
+}
+
 async function roleAccess(page) {
 	await navigate(page, "/management/system/role");
 	const [access, menus] = await Promise.all([
@@ -209,6 +234,7 @@ try {
 	const page = await login("super_admin", "SuperAdmin123!");
 	await dashboard(page);
 	await schedule(page);
+	await menuMoveConflict(page);
 	await roleAccess(page);
 	await moveToRoot(page, "department", "总公司");
 	await moveToRoot(page, "menu", "Dashboard");
